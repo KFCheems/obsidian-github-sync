@@ -2,6 +2,10 @@ appId: com.obsync.desktop
 productName: Obsidian GitHub Sync
 copyright: obsidian-github-sync
 
+# Pinned so electron-builder needn't locate the hoisted electron module
+# (npm workspaces hoist it to the repo-root node_modules).
+electronVersion: 31.7.7
+
 directories:
   output: release
   buildResources: build
