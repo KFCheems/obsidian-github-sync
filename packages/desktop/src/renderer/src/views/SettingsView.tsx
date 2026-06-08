@@ -37,7 +37,17 @@ export function SettingsView(props: {
 
   const pickVault = async () => {
     const p = await api.pickVaultFolder();
-    if (p) update((d) => (d.vaultRoot = p));
+    if (!p) return;
+    const next = structuredClone(s);
+    next.vaultRoot = p;
+    setS(next);
+    try {
+      await api.saveSettings(next); // 选完即保存，给即时反馈
+      await props.onChanged();
+      props.showToast('已选择并保存 vault 目录', 'ok');
+    } catch (e) {
+      props.showToast((e as Error).message, 'err');
+    }
   };
   const saveToken = async () => {
     await api.setGithubToken(token || null);

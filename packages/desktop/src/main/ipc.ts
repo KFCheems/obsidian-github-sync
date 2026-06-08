@@ -23,7 +23,14 @@ export function registerIpc(ctx: IpcContext): void {
 
     getSettings: () => getEngine().getSettings(),
     async saveSettings(s) {
-      await getEngine().saveSettings(s);
+      // Secrets are owned by setGithubToken/setLlmApiKey. Preserve whatever is
+      // on disk so a stale renderer snapshot can never wipe a saved token/key.
+      const cfg = getConfigStore();
+      const cur = await cfg.loadSettings();
+      s.github.pat_encrypted = cur.github.pat_encrypted;
+      s.github.patStorageMode = cur.github.patStorageMode;
+      s.llm.apiKey_encrypted = cur.llm.apiKey_encrypted;
+      await cfg.saveSettings(s);
       ctx.rescheduleResident();
     },
 
