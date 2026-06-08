@@ -1,0 +1,40 @@
+name: build-windows
+
+# 在 GitHub 云端用原生 Windows runner 构建（无需本地工具链）。
+# 手动触发，或推送 v* 标签时触发；产物作为 artifact 下载。
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # 用官方 npm 源（仓库里的 .npmrc 默认指向国内镜像，CI 上走官方更快更稳）。
+      - name: Use npm official registry
+        run: npm config set registry https://registry.npmjs.org/ --location project
+
+      - name: Install
+        run: npm install
+
+      - name: Build engine + cli
+        run: npm run build
+
+      - name: Package Windows app
+        run: npm run dist:win --workspace @obsync/desktop
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: obsidian-github-sync-windows
+          path: |
+            packages/desktop/release/*.zip
+            packages/desktop/release/*.exe
+          if-no-files-found: error

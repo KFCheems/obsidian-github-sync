@@ -1,0 +1,157 @@
+import { z } from 'zod';
+
+/**
+ * All persisted JSON shapes live here as zod schemas. Every file is validated
+ * on load and carries a `schemaVersion` so older files can be migrated rather
+ * than crashing the app. The engine never decrypts secrets — `*_encrypted`
+ * fields are opaque to it (the host owns encryption).
+ */
+
+export const MERGE_MODES = ['overwrite', 'incremental', 'keepBoth'] as const;
+export const MergeModeSchema = z.enum(MERGE_MODES);
+export type MergeMode = z.infer<typeof MergeModeSchema>;
+
+export const KeepBothModeSchema = z.enum(['latest', 'timestamped']);
+export type KeepBothMode = z.infer<typeof KeepBothModeSchema>;
+
+export const SummaryPlacementSchema = z.enum(['callout', 'frontmatter', 'sibling']);
+export type SummaryPlacement = z.infer<typeof SummaryPlacementSchema>;
+
+// ---------------------------------------------------------------------------
+// watch-config.json — the list of tracked files
+// ---------------------------------------------------------------------------
+export const TrackedFileSchema = z.object({
+  id: z.string().min(1),
+  source: z.object({
+    owner: z.string().min(1),
+    repo: z.string().min(1),
+    path: z.string().min(1),
+    ref: z.string().min(1).default('main'),
+  }),
+  target: z.object({
+    /** Path relative to the vault root (POSIX-style, forward slashes). */
+    relativePath: z.string().min(1),
+  }),
+  mergeMode: MergeModeSchema.default('keepBoth'),
+  keepBothMode: KeepBothModeSchema.default('latest'),
+  summarize: z.boolean().default(false),
+  pushBack: z.boolean().default(false),
+  enabled: z.boolean().default(true),
+});
+export type TrackedFile = z.infer<typeof TrackedFileSchema>;
+
+export const WatchConfigSchema = z.object({
+  schemaVersion: z.literal(1).default(1),
+  tracked: z.array(TrackedFileSchema).default([]),
+});
+export type WatchConfig = z.infer<typeof WatchConfigSchema>;
+
+// ---------------------------------------------------------------------------
+// settings.json
+// ---------------------------------------------------------------------------
+export const SettingsSchema = z.object({
+  schemaVersion: z.literal(1).default(1),
+  /** Absolute path to the Obsidian vault folder on the host machine. */
+  vaultRoot: z.string().default(''),
+  github: z
+    .object({
+      pat_encrypted: z.string().nullable().default(null),
+      patStorageMode: z
+        .enum(['safeStorage', 'env', 'plaintext-consented', 'none'])
+        .default('none'),
+      defaultBranchFallback: z.string().default('main'),
+    })
+    .default({}),
+  pushBack: z
+    .object({
+      enabled: z.boolean().default(false),
+      owner: z.string().default(''),
+      repo: z.string().default(''),
+      branch: z.string().default('main'),
+      /** Subfolder in the private repo to mirror into, e.g. "synced/". */
+      pathPrefix: z.string().default(''),
+    })
+    .default({}),
+  llm: z
+    .object({
+      enabled: z.boolean().default(false),
+      baseURL: z.string().default('https://api.openai.com/v1'),
+      apiKey_encrypted: z.string().nullable().default(null),
+      model: z.string().default('gpt-4o-mini'),
+      summaryPlacement: SummaryPlacementSchema.default('callout'),
+      maxInputChars: z.number().int().positive().default(24000),
+    })
+    .default({}),
+  schedule: z
+    .object({
+      residentEnabled: z.boolean().default(true),
+      residentIntervalMinutes: z.number().int().positive().default(60),
+      schtasksRegistered: z.boolean().default(false),
+      schtasksName: z.string().default('ObsidianGithubSync'),
+      schtasksFrequency: z.enum(['MINUTE', 'HOURLY', 'DAILY', 'ONLOGON']).default('DAILY'),
+      schtasksModifier: z.number().int().positive().default(1),
+      schtasksTime: z.string().default('08:00'),
+    })
+    .default({}),
+  /** Max version snapshots kept per file (plus the current base). */
+  snapshotRetention: z.number().int().positive().default(20),
+});
+export type Settings = z.infer<typeof SettingsSchema>;
+
+// ---------------------------------------------------------------------------
+// manifest.json — per-file sync state
+// ---------------------------------------------------------------------------
+export const VERSION_KINDS = [
+  'upstream',
+  'local-edit',
+  'merged',
+  'resolved',
+  'backup',
+  'reverted',
+  'created',
+] as const;
+export const VersionKindSchema = z.enum(VERSION_KINDS);
+export type VersionKind = z.infer<typeof VersionKindSchema>;
+
+export const VersionEntrySchema = z.object({
+  version: z.number().int(),
+  ts: z.string(),
+  kind: VersionKindSchema,
+  /** Snapshot path relative to the data dir. */
+  snapshotPath: z.string(),
+  upstreamSha: z.string().nullable().default(null),
+  note: z.string().optional(),
+});
+export type VersionEntry = z.infer<typeof VersionEntrySchema>;
+
+export const PushBackInfoSchema = z.object({
+  ts: z.string(),
+  commitSha: z.string().nullable(),
+  ok: z.boolean(),
+  error: z.string().optional(),
+});
+
+export const FileManifestSchema = z.object({
+  /** GitHub blob sha of the upstream file last applied. */
+  lastSyncedSha: z.string().nullable().default(null),
+  lastSyncedAt: z.string().nullable().default(null),
+  /** Snapshot path (relative to data dir) of the last-synced upstream = merge base. */
+  baseSnapshotPath: z.string().nullable().default(null),
+  lastResult: z.string().default('never'),
+  openConflict: z.boolean().default(false),
+  nextVersion: z.number().int().default(1),
+  versionHistory: z.array(VersionEntrySchema).default([]),
+  lastPushBack: PushBackInfoSchema.nullable().default(null),
+});
+export type FileManifest = z.infer<typeof FileManifestSchema>;
+
+export const ManifestSchema = z.object({
+  schemaVersion: z.literal(1).default(1),
+  files: z.record(z.string(), FileManifestSchema).default({}),
+});
+export type Manifest = z.infer<typeof ManifestSchema>;
+
+/** A fresh, valid manifest entry for a not-yet-synced file. */
+export function emptyFileManifest(): FileManifest {
+  return FileManifestSchema.parse({});
+}

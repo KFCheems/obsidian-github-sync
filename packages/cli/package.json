@@ -1,0 +1,22 @@
+{
+  "name": "@obsync/cli",
+  "version": "0.1.0",
+  "description": "Headless sync runner (reuses @obsync/engine). Invoked by the Windows scheduled task or run manually for env-var-based unattended syncs.",
+  "type": "module",
+  "main": "./dist/run.js",
+  "bin": {
+    "obsync-sync": "./dist/run.js"
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@obsync/engine": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^20.16.11",
+    "typescript": "^5.6.3"
+  }
+}

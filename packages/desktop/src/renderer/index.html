@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- No CSP meta: the renderer never renders untrusted HTML (content is shown
+         in <pre>/<textarea> only) and makes no network requests (all I/O via IPC).
+         A meta CSP with script-src 'self' would also break Vite/React-Refresh in dev. -->
+    <title>Obsidian × GitHub Sync</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./src/main.tsx"></script>
+  </body>
+</html>

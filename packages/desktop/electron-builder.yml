@@ -1,0 +1,29 @@
+appId: com.obsync.desktop
+productName: Obsidian GitHub Sync
+copyright: obsidian-github-sync
+
+directories:
+  output: release
+  buildResources: build
+
+# electron-vite outputs the bundled app to out/.
+files:
+  - out/**
+  - package.json
+
+# Make the tray/app icon available at runtime in packaged builds.
+extraResources:
+  - from: build/icon.png
+    to: icon.png
+
+# No native node modules -> skip the rebuild step.
+npmRebuild: false
+
+win:
+  # zip = a stable, unpacked folder (recommended for scheduled tasks, since the
+  # exe path stays constant). portable = a single self-extracting .exe.
+  target:
+    - zip
+    - portable
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  # icon is auto-detected from build/icon.png (converted to .ico).

@@ -1,0 +1,22 @@
+{
+  "name": "obsidian-github-sync",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Keep Markdown files in a local Obsidian vault in sync with upstream GitHub sources — with diff/versioning, three merge strategies, optional LLM summaries, push-back to a private repo, and scheduling. Windows desktop (Electron).",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build:engine": "npm run build --workspace @obsync/engine",
+    "build:cli": "npm run build --workspace @obsync/cli",
+    "build": "npm run build:engine && npm run build:cli",
+    "test": "npm run test --workspace @obsync/engine",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "dev": "npm run dev --workspace @obsync/desktop",
+    "dist:win": "npm run build && npm run dist:win --workspace @obsync/desktop"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
