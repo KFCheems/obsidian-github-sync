@@ -1,17 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Modal } from '../components/Modal';
 import { api } from '../api';
-import type { OverviewRow } from '../../../shared/contract';
 import type { VersionEntry } from '@obsync/engine';
 import { fmtDate } from '../ui';
 
 export function HistoryDialog(props: {
-  row: OverviewRow;
+  unitId: string;
+  title: string;
   onClose: () => void;
   onReverted: () => void;
   showToast: (msg: string, cls?: string) => void;
 }) {
-  const id = props.row.tracked.id;
+  const id = props.unitId;
   const [versions, setVersions] = useState<VersionEntry[]>([]);
 
   const load = () =>
@@ -37,7 +37,7 @@ export function HistoryDialog(props: {
   };
 
   return (
-    <Modal title={`版本历史 — ${props.row.tracked.target.relativePath}`} width={760} onClose={props.onClose}>
+    <Modal title={`版本历史 — ${props.title}`} width={760} onClose={props.onClose}>
       {versions.length === 0 ? (
         <div className="empty">暂无历史版本。</div>
       ) : (

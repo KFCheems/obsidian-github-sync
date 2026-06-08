@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Modal } from '../components/Modal';
 import { api } from '../api';
-import type { OverviewRow, VersionSelector } from '../../../shared/contract';
+import type { VersionSelector } from '../../../shared/contract';
 import type { VersionEntry } from '@obsync/engine';
 
 export function DiffRender({ patch }: { patch: string }) {
@@ -28,8 +28,8 @@ function parseSel(v: string): VersionSelector {
   return v === 'current' ? 'current' : Number(v);
 }
 
-export function DiffDialog(props: { row: OverviewRow; onClose: () => void }) {
-  const id = props.row.tracked.id;
+export function DiffDialog(props: { unitId: string; title: string; onClose: () => void }) {
+  const id = props.unitId;
   const [versions, setVersions] = useState<VersionEntry[]>([]);
   const [from, setFrom] = useState<VersionSelector | ''>('');
   const [to, setTo] = useState<VersionSelector | ''>('current');
@@ -82,7 +82,7 @@ export function DiffDialog(props: { row: OverviewRow; onClose: () => void }) {
   ];
 
   return (
-    <Modal title={`差异 — ${props.row.tracked.target.relativePath}`} width={900} onClose={props.onClose}>
+    <Modal title={`差异 — ${props.title}`} width={900} onClose={props.onClose}>
       <div className="row2" style={{ marginBottom: 12 }}>
         <div className="field">
           <label>旧版本</label>

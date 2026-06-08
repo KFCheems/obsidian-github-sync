@@ -74,7 +74,7 @@ async function main(): Promise<void> {
   });
 
   const results: SyncFileResult[] = args.file
-    ? [await engine.syncFile(args.file)]
+    ? await engine.syncEntry(args.file)
     : (await engine.syncAll()).results;
 
   for (const r of results) console.log(reportLine(r));

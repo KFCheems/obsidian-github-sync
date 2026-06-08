@@ -9,9 +9,10 @@ export interface TrackedFilesProps {
   onAdd: () => void;
   onSync: (id: string) => void;
   onChangeMode: (id: string, mode: string) => void;
-  onDiff: (row: OverviewRow) => void;
-  onHistory: (row: OverviewRow) => void;
-  onConflict: (row: OverviewRow) => void;
+  onDiff: (unitId: string, title: string) => void;
+  onHistory: (unitId: string, title: string) => void;
+  onConflict: (unitId: string, title: string) => void;
+  onOpenUnits: (row: OverviewRow) => void;
   onEdit: (tracked: TrackedFile) => void;
   onRemove: (id: string) => void;
   onOpenFile: (relativePath: string) => void;
@@ -35,19 +36,19 @@ export function TrackedFiles(props: TrackedFilesProps) {
   return (
     <div>
       <div className="inline" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
-        <div style={{ color: 'var(--fg-dim)' }}>共 {props.rows.length} 个追踪文件</div>
+        <div style={{ color: 'var(--fg-dim)' }}>共 {props.rows.length} 个追踪项</div>
         <div className="inline">
           <button className="sm" onClick={props.onRefresh}>
             刷新
           </button>
           <button className="primary" onClick={props.onAdd}>
-            + 添加文件
+            + 添加
           </button>
         </div>
       </div>
 
       {props.rows.length === 0 ? (
-        <div className="empty">还没有追踪文件。点「添加文件」从 GitHub 选一个 Markdown 开始。</div>
+        <div className="empty">还没有追踪项。点「添加」，粘一个 GitHub 链接（文件或文件夹）开始。</div>
       ) : (
         <table>
           <thead>
@@ -61,71 +62,89 @@ export function TrackedFiles(props: TrackedFilesProps) {
           </thead>
           <tbody>
             {props.rows.map((r) => {
-              const m = r.manifest;
-              const badge = resultBadge(m?.lastResult ?? 'never');
+              const t = r.tracked;
+              const isDir = t.kind === 'dir';
               return (
-                <tr key={r.tracked.id}>
+                <tr key={t.id}>
                   <td>
                     <div className="path">
-                      {r.tracked.target.relativePath}{' '}
-                      {!r.tracked.enabled && <span className="badge muted">已停用</span>}
+                      {isDir ? '📁 ' : '📄 '}
+                      {t.target.relativePath}
+                      {!t.enabled && <span className="badge muted" style={{ marginLeft: 6 }}>已停用</span>}
                     </div>
                     <div className="src">
-                      {r.tracked.source.owner}/{r.tracked.source.repo}/{r.tracked.source.path}@
-                      {r.tracked.source.ref}
+                      {t.source.owner}/{t.source.repo}/{t.source.path || '(根)'}@{t.source.ref}
+                      {isDir && <span style={{ marginLeft: 6 }}>· {t.includeGlob}</span>}
                     </div>
                     <div style={{ marginTop: 4, display: 'flex', gap: 6 }}>
-                      {r.tracked.summarize && <span className="badge info">摘要</span>}
-                      {r.tracked.pushBack && <span className="badge info">回推</span>}
+                      {t.summarize && <span className="badge info">摘要</span>}
+                      {t.pushBack && <span className="badge info">回推</span>}
                     </div>
                   </td>
                   <td>
-                    <select
-                      value={r.tracked.mergeMode}
-                      onChange={(e) => props.onChangeMode(r.tracked.id, e.target.value)}
-                    >
+                    <select value={t.mergeMode} onChange={(e) => props.onChangeMode(t.id, e.target.value)}>
                       <option value="overwrite">覆盖</option>
                       <option value="incremental">增量合并</option>
                       <option value="keepBoth">两版都留</option>
                     </select>
                   </td>
                   <td>
-                    <span className={`badge ${badge.cls}`}>{badge.text}</span>
-                    {m?.openConflict && (
-                      <span className="badge warn" style={{ marginLeft: 6 }}>
-                        待解决
-                      </span>
-                    )}
-                    {m?.lastPushBack && !m.lastPushBack.ok && (
-                      <span className="badge err" style={{ marginLeft: 6 }}>
-                        回推失败
-                      </span>
+                    {isDir ? (
+                      <>
+                        <span className="badge muted">{r.dir?.fileCount ?? 0} 文件</span>
+                        {(r.dir?.conflictCount ?? 0) > 0 && (
+                          <span className="badge warn" style={{ marginLeft: 6 }}>
+                            {r.dir!.conflictCount} 冲突
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <span className={`badge ${resultBadge(r.manifest?.lastResult ?? 'never').cls}`}>
+                          {resultBadge(r.manifest?.lastResult ?? 'never').text}
+                        </span>
+                        {r.manifest?.openConflict && (
+                          <span className="badge warn" style={{ marginLeft: 6 }}>
+                            待解决
+                          </span>
+                        )}
+                      </>
                     )}
                   </td>
-                  <td style={{ color: 'var(--fg-dim)', fontSize: 12 }}>{fmtDate(m?.lastSyncedAt)}</td>
+                  <td style={{ color: 'var(--fg-dim)', fontSize: 12 }}>
+                    {fmtDate(isDir ? r.dir?.lastSyncedAt : r.manifest?.lastSyncedAt)}
+                  </td>
                   <td>
                     <div className="row-actions">
-                      <button className="sm" disabled={props.busy} onClick={() => props.onSync(r.tracked.id)}>
+                      <button className="sm" disabled={props.busy} onClick={() => props.onSync(t.id)}>
                         同步
                       </button>
-                      <button className="sm" onClick={() => props.onDiff(r)}>
-                        差异
-                      </button>
-                      <button className="sm" onClick={() => props.onHistory(r)}>
-                        历史
-                      </button>
-                      {m?.openConflict && (
-                        <button className="sm" onClick={() => props.onConflict(r)}>
-                          解决冲突
+                      {isDir ? (
+                        <button className="sm" onClick={() => props.onOpenUnits(r)}>
+                          文件…
                         </button>
+                      ) : (
+                        <>
+                          <button className="sm" onClick={() => props.onDiff(t.id, t.target.relativePath)}>
+                            差异
+                          </button>
+                          <button className="sm" onClick={() => props.onHistory(t.id, t.target.relativePath)}>
+                            历史
+                          </button>
+                          {r.manifest?.openConflict && (
+                            <button className="sm" onClick={() => props.onConflict(t.id, t.target.relativePath)}>
+                              解决冲突
+                            </button>
+                          )}
+                          <button className="sm" onClick={() => props.onOpenFile(t.target.relativePath)}>
+                            打开
+                          </button>
+                        </>
                       )}
-                      <button className="sm" onClick={() => props.onEdit(r.tracked)}>
+                      <button className="sm" onClick={() => props.onEdit(t)}>
                         编辑
                       </button>
-                      <button className="sm" onClick={() => props.onOpenFile(r.tracked.target.relativePath)}>
-                        打开
-                      </button>
-                      <button className="sm danger" onClick={() => props.onRemove(r.tracked.id)}>
+                      <button className="sm danger" onClick={() => props.onRemove(t.id)}>
                         删除
                       </button>
                     </div>

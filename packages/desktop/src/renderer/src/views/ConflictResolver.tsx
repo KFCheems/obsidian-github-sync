@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Modal } from '../components/Modal';
 import { api } from '../api';
-import type { OverviewRow } from '../../../shared/contract';
-
 const MARKER = /^<{7}/m;
 
 function takeSide(content: string, side: 'ours' | 'theirs'): string {
@@ -38,12 +36,13 @@ function takeSide(content: string, side: 'ours' | 'theirs'): string {
 }
 
 export function ConflictDialog(props: {
-  row: OverviewRow;
+  unitId: string;
+  title: string;
   onClose: () => void;
   onResolved: () => void;
   showToast: (msg: string, cls?: string) => void;
 }) {
-  const id = props.row.tracked.id;
+  const id = props.unitId;
   const [content, setContent] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -75,7 +74,7 @@ export function ConflictDialog(props: {
 
   return (
     <Modal
-      title={`解决冲突 — ${props.row.tracked.target.relativePath}`}
+      title={`解决冲突 — ${props.title}`}
       width={900}
       onClose={props.onClose}
       footer={

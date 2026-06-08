@@ -38,6 +38,13 @@ export interface PutResult {
   contentSha: string | null;
 }
 
+export interface TreeEntry {
+  path: string;
+  type: 'blob' | 'tree';
+  sha: string;
+  size?: number;
+}
+
 export interface GithubClientOptions {
   fetch: FetchLike;
   token?: string | null;
@@ -171,6 +178,47 @@ export class GithubClient {
       commitSha: json.commit?.sha ?? null,
       contentSha: json.content?.sha ?? null,
     };
+  }
+
+  /** Repo metadata (currently just the default branch). null if 404. */
+  async getRepoInfo(owner: string, repo: string): Promise<{ defaultBranch: string } | null> {
+    const enc = (s: string) => encodeURIComponent(s);
+    const url = `${this.apiBase}/repos/${enc(owner)}/${enc(repo)}`;
+    const res = await this.fetch(url, { headers: this.headers() });
+    if (res.status === 404) return null;
+    if (!res.ok) throw await this.toError(res, url);
+    const j = (await res.json()) as Record<string, unknown>;
+    return { defaultBranch: typeof j.default_branch === 'string' ? j.default_branch : 'main' };
+  }
+
+  /** Branch names (first page, up to perPage). */
+  async listBranches(owner: string, repo: string, perPage = 100): Promise<string[]> {
+    const enc = (s: string) => encodeURIComponent(s);
+    const url = `${this.apiBase}/repos/${enc(owner)}/${enc(repo)}/branches?per_page=${perPage}`;
+    const res = await this.fetch(url, { headers: this.headers() });
+    if (!res.ok) throw await this.toError(res, url);
+    const arr = (await res.json()) as Array<Record<string, unknown>>;
+    return (arr ?? []).map((b) => String(b.name));
+  }
+
+  /** Recursive tree listing at a ref. `truncated` true for very large repos. */
+  async listTree(
+    owner: string,
+    repo: string,
+    ref: string,
+  ): Promise<{ entries: TreeEntry[]; truncated: boolean }> {
+    const enc = (s: string) => encodeURIComponent(s);
+    const url = `${this.apiBase}/repos/${enc(owner)}/${enc(repo)}/git/trees/${enc(ref)}?recursive=1`;
+    const res = await this.fetch(url, { headers: this.headers() });
+    if (!res.ok) throw await this.toError(res, url);
+    const j = (await res.json()) as { tree?: Array<Record<string, unknown>>; truncated?: boolean };
+    const entries: TreeEntry[] = (j.tree ?? []).map((t) => ({
+      path: String(t.path),
+      type: t.type === 'tree' ? 'tree' : 'blob',
+      sha: String(t.sha),
+      size: typeof t.size === 'number' ? t.size : undefined,
+    }));
+    return { entries, truncated: !!j.truncated };
   }
 
   private async toError(res: HttpResponse, url: string): Promise<GithubError> {

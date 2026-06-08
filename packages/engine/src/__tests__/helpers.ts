@@ -111,6 +111,10 @@ export interface GithubState {
   llmCalls: Array<{ url: string; body: any }>;
   /** Force the Contents API to report a >1MB file (encoding "none") for these keys. */
   bigFiles: Set<string>;
+  branches: string[];
+  defaultBranch: string;
+  /** Recursive tree entries (repo-wide) for the git/trees endpoint. */
+  tree: Array<{ path: string; type: 'blob' | 'tree' }>;
 }
 
 export function newGithubState(partial?: Partial<GithubState>): GithubState {
@@ -121,6 +125,9 @@ export function newGithubState(partial?: Partial<GithubState>): GithubState {
     llmReply: '- changed thing',
     llmCalls: [],
     bigFiles: new Set(),
+    branches: ['main'],
+    defaultBranch: 'main',
+    tree: [],
     ...partial,
   };
 }
@@ -148,6 +155,20 @@ export function makeGithubFetch(state: GithubState): FetchLike {
     if (url.includes('/chat/completions')) {
       state.llmCalls.push({ url, body: init?.body ? JSON.parse(init.body) : null });
       return jsonResponse({ choices: [{ message: { content: state.llmReply } }] });
+    }
+
+    const pathname = new URL(url).pathname;
+    if (pathname.includes('/git/trees/')) {
+      return jsonResponse({
+        tree: state.tree.map((t) => ({ path: t.path, type: t.type, sha: fakeSha(t.path), size: 0 })),
+        truncated: false,
+      });
+    }
+    if (pathname.endsWith('/branches')) {
+      return jsonResponse(state.branches.map((name) => ({ name })));
+    }
+    if (/\/repos\/[^/]+\/[^/]+$/.test(pathname)) {
+      return jsonResponse({ default_branch: state.defaultBranch });
     }
 
     if (url.includes('/contents/')) {

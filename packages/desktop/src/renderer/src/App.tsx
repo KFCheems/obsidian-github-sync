@@ -1,30 +1,37 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
 import type { OverviewRow, SecretStatus, ScheduleStatus, AppInfo } from '../../shared/contract';
-import type { Settings, SyncRunResult, TrackedFile } from '@obsync/engine';
+import type { Settings, SyncRunResult, SyncFileResult, TrackedFile } from '@obsync/engine';
 import { TrackedFiles } from './views/TrackedFiles';
 import { SettingsView } from './views/SettingsView';
 import { FileDialog } from './views/FileDialog';
 import { DiffDialog } from './views/DiffView';
 import { HistoryDialog } from './views/HistoryView';
 import { ConflictDialog } from './views/ConflictResolver';
+import { SubFilesDialog } from './views/SubFilesDialog';
 
 type Toast = { msg: string; cls?: string };
+type UnitTarget = { unitId: string; title: string };
 
+const RESULT_LABEL: Record<string, string> = {
+  created: '新建',
+  updated: '更新',
+  merged: '合并',
+  'kept-both': '留两版',
+  conflict: '冲突',
+  unchanged: '无变化',
+  error: '错误',
+  skipped: '跳过',
+};
 function summarizeCounts(c: Record<string, number>): string {
-  const map: Record<string, string> = {
-    created: '新建',
-    updated: '更新',
-    merged: '合并',
-    'kept-both': '留两版',
-    conflict: '冲突',
-    unchanged: '无变化',
-    error: '错误',
-    skipped: '跳过',
-  };
   const order = ['created', 'updated', 'merged', 'kept-both', 'conflict', 'unchanged', 'error', 'skipped'];
-  const parts = order.filter((k) => c[k]).map((k) => `${map[k]} ${c[k]}`);
+  const parts = order.filter((k) => c[k]).map((k) => `${RESULT_LABEL[k]} ${c[k]}`);
   return parts.length ? parts.join('，') : '无项目';
+}
+function countResults(rs: SyncFileResult[]): Record<string, number> {
+  const c: Record<string, number> = {};
+  for (const r of rs) c[r.result] = (c[r.result] ?? 0) + 1;
+  return c;
 }
 const errMsg = (e: unknown) => (e as Error)?.message ?? String(e);
 
@@ -41,13 +48,14 @@ export function App() {
 
   const [addOpen, setAddOpen] = useState(false);
   const [editFor, setEditFor] = useState<TrackedFile | null>(null);
-  const [diffFor, setDiffFor] = useState<OverviewRow | null>(null);
-  const [historyFor, setHistoryFor] = useState<OverviewRow | null>(null);
-  const [conflictFor, setConflictFor] = useState<OverviewRow | null>(null);
+  const [subFilesFor, setSubFilesFor] = useState<OverviewRow | null>(null);
+  const [diffTarget, setDiffTarget] = useState<UnitTarget | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<UnitTarget | null>(null);
+  const [conflictTarget, setConflictTarget] = useState<UnitTarget | null>(null);
 
   const showToast = useCallback((msg: string, cls?: string) => {
     setToast({ msg, cls });
-    window.setTimeout(() => setToast(null), 3400);
+    window.setTimeout(() => setToast(null), 3600);
   }, []);
 
   const refresh = useCallback(async () => {
@@ -89,12 +97,14 @@ export function App() {
     }
   };
 
-  const syncOne = async (id: string) => {
+  const syncEntry = async (id: string) => {
     setBusy(true);
     try {
-      const r = await api.syncFile(id);
+      const rs = await api.syncEntry(id);
       await refresh();
-      showToast(`「${r.relativePath}」：${r.result}`, r.result === 'error' ? 'err' : 'ok');
+      const label = overview.find((o) => o.tracked.id === id)?.tracked.target.relativePath ?? id;
+      const counts = countResults(rs);
+      showToast(`「${label}」：${summarizeCounts(counts)}`, (counts['error'] ?? 0) > 0 ? 'err' : 'ok');
     } catch (e) {
       showToast(errMsg(e), 'err');
     } finally {
@@ -150,11 +160,12 @@ export function App() {
             busy={busy}
             vaultSet={!!settings.vaultRoot}
             onAdd={() => setAddOpen(true)}
-            onSync={syncOne}
+            onSync={syncEntry}
             onChangeMode={changeMode}
-            onDiff={setDiffFor}
-            onHistory={setHistoryFor}
-            onConflict={setConflictFor}
+            onDiff={(unitId, title) => setDiffTarget({ unitId, title })}
+            onHistory={(unitId, title) => setHistoryTarget({ unitId, title })}
+            onConflict={(unitId, title) => setConflictTarget({ unitId, title })}
+            onOpenUnits={setSubFilesFor}
             onEdit={setEditFor}
             onRemove={remove}
             onOpenFile={(p) => void api.openVaultFile(p)}
@@ -192,11 +203,28 @@ export function App() {
           showToast={showToast}
         />
       )}
-      {diffFor && <DiffDialog row={diffFor} onClose={() => setDiffFor(null)} />}
-      {historyFor && (
+
+      {subFilesFor && (
+        <SubFilesDialog
+          row={subFilesFor}
+          onClose={() => setSubFilesFor(null)}
+          onSyncEntry={syncEntry}
+          onDiff={(unitId, title) => setDiffTarget({ unitId, title })}
+          onHistory={(unitId, title) => setHistoryTarget({ unitId, title })}
+          onConflict={(unitId, title) => setConflictTarget({ unitId, title })}
+          onOpenFile={(p) => void api.openVaultFile(p)}
+          showToast={showToast}
+        />
+      )}
+
+      {diffTarget && (
+        <DiffDialog unitId={diffTarget.unitId} title={diffTarget.title} onClose={() => setDiffTarget(null)} />
+      )}
+      {historyTarget && (
         <HistoryDialog
-          row={historyFor}
-          onClose={() => setHistoryFor(null)}
+          unitId={historyTarget.unitId}
+          title={historyTarget.title}
+          onClose={() => setHistoryTarget(null)}
           onReverted={async () => {
             await refresh();
             showToast('已回滚');
@@ -204,12 +232,13 @@ export function App() {
           showToast={showToast}
         />
       )}
-      {conflictFor && (
+      {conflictTarget && (
         <ConflictDialog
-          row={conflictFor}
-          onClose={() => setConflictFor(null)}
+          unitId={conflictTarget.unitId}
+          title={conflictTarget.title}
+          onClose={() => setConflictTarget(null)}
           onResolved={async () => {
-            setConflictFor(null);
+            setConflictTarget(null);
             await refresh();
             showToast('冲突已解决', 'ok');
           }}

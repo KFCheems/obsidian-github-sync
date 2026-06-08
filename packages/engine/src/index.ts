@@ -1,7 +1,13 @@
 // Public API surface of @obsync/engine.
 
 // Orchestrator
-export { SyncEngine, createEngine, type EngineDeps } from './sync/SyncEngine.js';
+export {
+  SyncEngine,
+  createEngine,
+  type EngineDeps,
+  type OverviewRow,
+  type UnitInfo,
+} from './sync/SyncEngine.js';
 export {
   type SyncFileResult,
   type SyncRunResult,
@@ -26,6 +32,7 @@ export {
   MergeModeSchema,
   SummaryPlacementSchema,
   KeepBothModeSchema,
+  SourceKindSchema,
   emptyFileManifest,
   MERGE_MODES,
   type Settings,
@@ -38,6 +45,7 @@ export {
   type MergeMode,
   type SummaryPlacement,
   type KeepBothMode,
+  type SourceKind,
 } from './config/schema.js';
 export { ConfigStore } from './config/ConfigStore.js';
 
@@ -59,7 +67,9 @@ export {
 } from './merge/conflictMarkers.js';
 
 // GitHub + LLM building blocks (used by the engine, exported for advanced hosts)
-export { GithubClient, GithubError, type GithubCommit } from './github/GithubClient.js';
+export { GithubClient, GithubError, type GithubCommit, type TreeEntry } from './github/GithubClient.js';
+export { parseGithubSource, type ParsedSource } from './util/parseGithubSource.js';
+export { globToRegExp, matchGlob } from './util/glob.js';
 export { GitReader, type UpstreamFile } from './github/GitReader.js';
 export { GitWriter, type PushTarget, type PushResult } from './github/GitWriter.js';
 export { HttpLlmClient, type LlmClient, type LlmConfig } from './summarize/Summarizer.js';

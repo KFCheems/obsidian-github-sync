@@ -20,18 +20,26 @@ export type SummaryPlacement = z.infer<typeof SummaryPlacementSchema>;
 // ---------------------------------------------------------------------------
 // watch-config.json — the list of tracked files
 // ---------------------------------------------------------------------------
+export const SourceKindSchema = z.enum(['file', 'dir']);
+export type SourceKind = z.infer<typeof SourceKindSchema>;
+
 export const TrackedFileSchema = z.object({
   id: z.string().min(1),
+  /** "file" = one upstream file; "dir" = a folder (synced to many files). */
+  kind: SourceKindSchema.default('file'),
   source: z.object({
     owner: z.string().min(1),
     repo: z.string().min(1),
-    path: z.string().min(1),
+    /** File path, or folder path for kind="dir" ("" = repo root). */
+    path: z.string().default(''),
     ref: z.string().min(1).default('main'),
   }),
   target: z.object({
-    /** Path relative to the vault root (POSIX-style, forward slashes). */
+    /** Vault-relative path (POSIX). For kind="dir" this is the destination folder. */
     relativePath: z.string().min(1),
   }),
+  /** Only for kind="dir": which files under the folder to sync. */
+  includeGlob: z.string().default('**/*.md'),
   mergeMode: MergeModeSchema.default('keepBoth'),
   keepBothMode: KeepBothModeSchema.default('latest'),
   summarize: z.boolean().default(false),

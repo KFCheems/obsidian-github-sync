@@ -38,10 +38,14 @@ export function registerIpc(ctx: IpcContext): void {
     addTracked: (input) => getEngine().addTracked(input),
     updateTracked: (id, patch) => getEngine().updateTracked(id, patch),
     removeTracked: (id) => getEngine().removeTracked(id),
+    listUnits: (id) => getEngine().listUnits(id),
+    parseSource: async (input) => getEngine().parseSource(input),
+    listBranches: (owner, repo) => getEngine().listBranches(owner, repo),
     previewUpstream: (owner, repo, p, ref) => getEngine().previewUpstream(owner, repo, p, ref),
+    previewFolder: (owner, repo, p, ref, glob) => getEngine().previewFolder(owner, repo, p, ref, glob),
 
     syncAll: () => getEngine().syncAll(),
-    syncFile: (id) => getEngine().syncFile(id),
+    syncEntry: (id) => getEngine().syncEntry(id),
 
     listVersions: (id) => getEngine().listVersions(id),
     getDiff: (id, from, to) => getEngine().getDiff(id, from, to),

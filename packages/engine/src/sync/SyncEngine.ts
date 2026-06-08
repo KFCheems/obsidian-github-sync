@@ -24,6 +24,7 @@ import {
   type Settings,
   type TrackedFile,
   type FileManifest,
+  type Manifest,
   type VersionEntry,
   type VersionKind,
 } from '../config/schema.js';
@@ -39,18 +40,15 @@ import {
   pushBackPath,
   stampFromDate,
 } from '../util/paths.js';
-import {
-  type SyncFileResult,
-  type SyncRunResult,
-  tally,
-} from './SyncResult.js';
+import { globToRegExp } from '../util/glob.js';
+import { parseGithubSource, type ParsedSource } from '../util/parseGithubSource.js';
+import { type SyncFileResult, type SyncRunResult, tally } from './SyncResult.js';
 
 export interface EngineDeps {
   fs: Filesystem;
   clock: Clock;
   http: FetchLike;
   secrets: SecretProvider;
-  /** Directory holding settings.json, watch-config.json, manifest.json, snapshots/. */
   dataDir: string;
   logger?: Logger;
 }
@@ -62,16 +60,46 @@ interface Clients {
   llm: LlmClient | null;
 }
 
-function srcLabel(tf: TrackedFile): string {
-  return `${tf.source.owner}/${tf.source.repo}/${tf.source.path}@${tf.source.ref}`;
+/** One upstream file → one vault file. A file entry yields one; a dir entry many. */
+interface Unit {
+  unitId: string;
+  sourcePath: string;
+  targetRelPath: string;
+  /** Path within the folder (for dir entries); "" for file entries. */
+  subPath: string;
 }
 
-/**
- * The orchestrator. For each tracked file it pulls upstream, decides an action
- * via the pure merge strategy, snapshots, writes, optionally summarizes and
- * pushes back, and updates the manifest. All IO goes through injected ports, so
- * the whole thing is unit-testable headlessly.
- */
+export interface OverviewRow {
+  tracked: TrackedFile;
+  /** Per-file manifest (file entries only). */
+  manifest: FileManifest | null;
+  /** Aggregate stats (dir entries only). */
+  dir: {
+    fileCount: number;
+    conflictCount: number;
+    lastSyncedAt: string | null;
+    counts: Record<string, number>;
+  } | null;
+}
+
+export interface UnitInfo {
+  unitId: string;
+  subPath: string;
+  targetRelPath: string;
+  manifest: FileManifest | null;
+}
+
+/** Join a vault-relative base and a sub-path with forward slashes. */
+function joinRel(base: string, rel: string): string {
+  const b = base.replace(/\/+$/, '');
+  const r = rel.replace(/^\/+/, '');
+  return b ? `${b}/${r}` : r;
+}
+
+function srcLabel(owner: string, repo: string, sourcePath: string, ref: string): string {
+  return `${owner}/${repo}/${sourcePath}@${ref}`;
+}
+
 export class SyncEngine {
   private readonly fs: Filesystem;
   private readonly clock: Clock;
@@ -91,7 +119,7 @@ export class SyncEngine {
     this.snapshots = new SnapshotStore(deps.fs, deps.dataDir);
   }
 
-  // ----- config passthroughs (used by the UI / CLI) -----
+  // ----- config passthroughs -----
   getSettings() {
     return this.config.loadSettings();
   }
@@ -105,22 +133,34 @@ export class SyncEngine {
     return this.config.loadManifest();
   }
 
-  /** Tracked + per-file manifest summary, for the main table. */
-  async getOverview(): Promise<
-    Array<{ tracked: TrackedFile; manifest: FileManifest | null }>
-  > {
+  async getOverview(): Promise<OverviewRow[]> {
     const watch = await this.config.loadWatchConfig();
     const manifest = await this.config.loadManifest();
-    return watch.tracked.map((tracked) => ({
-      tracked,
-      manifest: manifest.files[tracked.id] ?? null,
-    }));
+    return watch.tracked.map((tracked) => {
+      if (tracked.kind !== 'dir') {
+        return { tracked, manifest: manifest.files[tracked.id] ?? null, dir: null };
+      }
+      const prefix = tracked.id + '/';
+      const counts: Record<string, number> = {};
+      let fileCount = 0;
+      let conflictCount = 0;
+      let lastSyncedAt: string | null = null;
+      for (const [key, fm] of Object.entries(manifest.files)) {
+        if (!key.startsWith(prefix)) continue;
+        fileCount++;
+        counts[fm.lastResult] = (counts[fm.lastResult] ?? 0) + 1;
+        if (fm.openConflict) conflictCount++;
+        if (fm.lastSyncedAt && (!lastSyncedAt || fm.lastSyncedAt > lastSyncedAt)) {
+          lastSyncedAt = fm.lastSyncedAt;
+        }
+      }
+      return { tracked, manifest: null, dir: { fileCount, conflictCount, lastSyncedAt, counts } };
+    });
   }
 
-  async addTracked(input: Partial<TrackedFile> & {
-    source: TrackedFile['source'];
-    target: TrackedFile['target'];
-  }): Promise<TrackedFile> {
+  async addTracked(
+    input: Partial<TrackedFile> & { source: TrackedFile['source']; target: TrackedFile['target'] },
+  ): Promise<TrackedFile> {
     const watch = await this.config.loadWatchConfig();
     const tf = TrackedFileSchema.parse({ ...input, id: input.id ?? randomUUID() });
     watch.tracked.push(tf);
@@ -131,7 +171,7 @@ export class SyncEngine {
   async updateTracked(id: string, patch: Partial<TrackedFile>): Promise<TrackedFile> {
     const watch = await this.config.loadWatchConfig();
     const idx = watch.tracked.findIndex((t) => t.id === id);
-    if (idx < 0) throw new Error(`no tracked file with id ${id}`);
+    if (idx < 0) throw new Error(`no tracked entry with id ${id}`);
     const merged = TrackedFileSchema.parse({ ...watch.tracked[idx], ...patch, id });
     watch.tracked[idx] = merged;
     await this.config.saveWatchConfig(watch);
@@ -143,10 +183,14 @@ export class SyncEngine {
     watch.tracked = watch.tracked.filter((t) => t.id !== id);
     await this.config.saveWatchConfig(watch);
     const manifest = await this.config.loadManifest();
-    if (manifest.files[id]) {
-      delete manifest.files[id];
-      await this.config.saveManifest(manifest);
+    let changed = false;
+    for (const key of Object.keys(manifest.files)) {
+      if (key === id || key.startsWith(id + '/')) {
+        delete manifest.files[key];
+        changed = true;
+      }
     }
+    if (changed) await this.config.saveManifest(manifest);
   }
 
   // ----- syncing -----
@@ -160,32 +204,32 @@ export class SyncEngine {
 
     for (const tf of watch.tracked) {
       if (!tf.enabled) {
-        results.push({
-          id: tf.id,
-          relativePath: tf.target.relativePath,
-          source: srcLabel(tf),
-          result: 'skipped',
-          changed: false,
-          openConflict: false,
-        });
+        results.push(this.skipped(tf));
         continue;
       }
+      const ref = tf.source.ref || settings.github.defaultBranchFallback;
+      let units: Unit[];
       try {
-        results.push(await this.syncOne(tf, settings, manifest, clients));
+        units = await this.expandUnits(tf, ref, clients);
       } catch (e) {
-        const msg = (e as Error).message;
-        this.logger.error(`sync failed: ${tf.id}`, e);
-        const fm = manifest.files[tf.id];
-        if (fm) fm.lastResult = 'error';
-        results.push({
-          id: tf.id,
-          relativePath: tf.target.relativePath,
-          source: srcLabel(tf),
-          result: 'error',
-          changed: false,
-          openConflict: fm?.openConflict ?? false,
-          error: msg,
-        });
+        results.push(this.entryError(tf, ref, (e as Error).message));
+        continue;
+      }
+      for (const unit of units) {
+        try {
+          results.push(await this.syncUnit(tf, unit, ref, settings, manifest, clients));
+        } catch (e) {
+          this.logger.error(`sync failed: ${unit.unitId}`, e);
+          results.push({
+            id: unit.unitId,
+            relativePath: unit.targetRelPath,
+            source: srcLabel(tf.source.owner, tf.source.repo, unit.sourcePath, ref),
+            result: 'error',
+            changed: false,
+            openConflict: manifest.files[unit.unitId]?.openConflict ?? false,
+            error: (e as Error).message,
+          });
+        }
       }
     }
 
@@ -193,21 +237,95 @@ export class SyncEngine {
     return { startedAt, finishedAt: this.clock.isoNow(), results, counts: tally(results) };
   }
 
-  async syncFile(id: string): Promise<SyncFileResult> {
+  /** Sync a single tracked entry (all of its units). */
+  async syncEntry(trackedId: string): Promise<SyncFileResult[]> {
     const settings = await this.config.loadSettings();
     const watch = await this.config.loadWatchConfig();
     const manifest = await this.config.loadManifest();
-    const tf = watch.tracked.find((t) => t.id === id);
-    if (!tf) throw new Error(`no tracked file with id ${id}`);
+    const tf = watch.tracked.find((t) => t.id === trackedId);
+    if (!tf) throw new Error(`no tracked entry with id ${trackedId}`);
+    const ref = tf.source.ref || settings.github.defaultBranchFallback;
     const clients = await this.buildClients(settings);
+    const results: SyncFileResult[] = [];
     try {
-      const res = await this.syncOne(tf, settings, manifest, clients);
+      const units = await this.expandUnits(tf, ref, clients);
+      for (const unit of units) {
+        try {
+          results.push(await this.syncUnit(tf, unit, ref, settings, manifest, clients));
+        } catch (e) {
+          results.push({
+            id: unit.unitId,
+            relativePath: unit.targetRelPath,
+            source: srcLabel(tf.source.owner, tf.source.repo, unit.sourcePath, ref),
+            result: 'error',
+            changed: false,
+            openConflict: false,
+            error: (e as Error).message,
+          });
+        }
+      }
+    } finally {
       await this.config.saveManifest(manifest);
-      return res;
-    } catch (e) {
-      await this.config.saveManifest(manifest);
-      throw e;
     }
+    return results;
+  }
+
+  private skipped(tf: TrackedFile): SyncFileResult {
+    return {
+      id: tf.id,
+      relativePath: tf.target.relativePath,
+      source: srcLabel(tf.source.owner, tf.source.repo, tf.source.path, tf.source.ref),
+      result: 'skipped',
+      changed: false,
+      openConflict: false,
+    };
+  }
+
+  private entryError(tf: TrackedFile, ref: string, message: string): SyncFileResult {
+    return {
+      id: tf.id,
+      relativePath: tf.target.relativePath,
+      source: srcLabel(tf.source.owner, tf.source.repo, tf.source.path, ref),
+      result: 'error',
+      changed: false,
+      openConflict: false,
+      error: message,
+    };
+  }
+
+  private async expandUnits(tf: TrackedFile, ref: string, clients: Clients): Promise<Unit[]> {
+    if (tf.kind !== 'dir') {
+      if (!tf.source.path) throw new Error('file entry has no source path');
+      return [
+        {
+          unitId: tf.id,
+          sourcePath: tf.source.path,
+          targetRelPath: tf.target.relativePath,
+          subPath: '',
+        },
+      ];
+    }
+    const tree = await clients.gh.listTree(tf.source.owner, tf.source.repo, ref);
+    if (tree.truncated) {
+      this.logger.warn(`tree truncated for ${tf.source.owner}/${tf.source.repo}@${ref}; some files may be missed`);
+    }
+    const base = tf.source.path.replace(/\/+$/, '');
+    const prefix = base ? base + '/' : '';
+    const re = globToRegExp(tf.includeGlob);
+    const units: Unit[] = [];
+    for (const e of tree.entries) {
+      if (e.type !== 'blob') continue;
+      if (prefix && !e.path.startsWith(prefix)) continue;
+      const rel = prefix ? e.path.slice(prefix.length) : e.path;
+      if (!rel || !re.test(rel)) continue;
+      units.push({
+        unitId: `${tf.id}/${rel}`,
+        sourcePath: e.path,
+        targetRelPath: joinRel(tf.target.relativePath, rel),
+        subPath: rel,
+      });
+    }
+    return units;
   }
 
   private async buildClients(settings: Settings): Promise<Clients> {
@@ -227,35 +345,35 @@ export class SyncEngine {
     return { reader: new GitReader(gh), writer: new GitWriter(gh), gh, llm };
   }
 
-  private async syncOne(
+  private async syncUnit(
     tf: TrackedFile,
+    unit: Unit,
+    ref: string,
     settings: Settings,
-    manifest: { files: Record<string, FileManifest> },
+    manifest: Manifest,
     clients: Clients,
   ): Promise<SyncFileResult> {
-    const src = srcLabel(tf);
-    const rel = tf.target.relativePath;
+    const source = srcLabel(tf.source.owner, tf.source.repo, unit.sourcePath, ref);
     if (!settings.vaultRoot) throw new Error('vault root is not configured');
-    const targetAbs = vaultJoin(settings.vaultRoot, rel);
+    const targetAbs = vaultJoin(settings.vaultRoot, unit.targetRelPath);
 
-    let fm = manifest.files[tf.id];
+    let fm = manifest.files[unit.unitId];
     if (!fm) {
       fm = emptyFileManifest();
-      manifest.files[tf.id] = fm;
+      manifest.files[unit.unitId] = fm;
     }
 
-    const ref = tf.source.ref || settings.github.defaultBranchFallback;
-    const upstream = await clients.reader.read(tf.source.owner, tf.source.repo, tf.source.path, ref);
+    const upstream = await clients.reader.read(tf.source.owner, tf.source.repo, unit.sourcePath, ref);
     if (!upstream) {
       fm.lastResult = 'error';
       return {
-        id: tf.id,
-        relativePath: rel,
-        source: src,
+        id: unit.unitId,
+        relativePath: unit.targetRelPath,
+        source,
         result: 'error',
         changed: false,
         openConflict: fm.openConflict,
-        error: `upstream file not found: ${tf.source.path}@${ref}`,
+        error: `upstream file not found: ${unit.sourcePath}@${ref}`,
       };
     }
 
@@ -266,11 +384,9 @@ export class SyncEngine {
     let changed = false;
     let message: string | undefined;
 
-    // Back up the current vault file before overwriting/merging it.
     if (decision.writeTarget !== null && ours !== null && decision.writeTarget !== ours) {
-      await this.snapshot(tf.id, fm, 'backup', ours, null, settings.snapshotRetention);
+      await this.snapshot(unit.unitId, fm, 'backup', ours, null, settings.snapshotRetention);
     }
-
     if (decision.writeTarget !== null) {
       await this.fs.writeFileAtomic(targetAbs, decision.writeTarget);
       changed = true;
@@ -286,7 +402,7 @@ export class SyncEngine {
 
     if (decision.advanceBase) {
       const snapRel = await this.snapshot(
-        tf.id,
+        unit.unitId,
         fm,
         'upstream',
         upstream.content,
@@ -301,7 +417,7 @@ export class SyncEngine {
     let summary: SyncFileResult['summary'];
     if (tf.summarize && settings.llm.enabled && decision.result !== 'conflict' && changed) {
       summary = await this.trySummarize(
-        tf,
+        unit,
         settings,
         targetAbs,
         siblingAbs,
@@ -314,20 +430,18 @@ export class SyncEngine {
 
     let pushBack: SyncFileResult['pushBack'];
     const pushable =
-      decision.result === 'created' ||
-      decision.result === 'updated' ||
-      decision.result === 'merged';
+      decision.result === 'created' || decision.result === 'updated' || decision.result === 'merged';
     if (tf.pushBack && settings.pushBack.enabled && pushable && decision.writeTarget !== null) {
-      pushBack = await this.tryPushBack(tf, settings, targetAbs, clients.writer, fm);
+      pushBack = await this.tryPushBack(unit, settings, targetAbs, clients.writer, fm);
     }
 
     fm.lastResult = decision.result;
     fm.openConflict = decision.openConflict;
 
     return {
-      id: tf.id,
-      relativePath: rel,
-      source: src,
+      id: unit.unitId,
+      relativePath: unit.targetRelPath,
+      source,
       result: decision.result,
       upstreamSha: upstream.sha,
       changed,
@@ -339,7 +453,7 @@ export class SyncEngine {
   }
 
   private async snapshot(
-    fileId: string,
+    unitId: string,
     fm: FileManifest,
     kind: VersionKind,
     content: string,
@@ -348,14 +462,8 @@ export class SyncEngine {
   ): Promise<string> {
     const version = fm.nextVersion;
     fm.nextVersion = version + 1;
-    const rel = await this.snapshots.write(fileId, version, kind, content);
-    fm.versionHistory.push({
-      version,
-      ts: this.clock.isoNow(),
-      kind,
-      snapshotPath: rel,
-      upstreamSha,
-    });
+    const rel = await this.snapshots.write(unitId, version, kind, content);
+    fm.versionHistory.push({ version, ts: this.clock.isoNow(), kind, snapshotPath: rel, upstreamSha });
     await this.prune(fm, retention);
     return rel;
   }
@@ -367,7 +475,7 @@ export class SyncEngine {
     const keep = fm.versionHistory.slice(overflow);
     for (const d of drop) {
       if (d.snapshotPath === fm.baseSnapshotPath) {
-        keep.unshift(d); // never delete the active merge base
+        keep.unshift(d);
         continue;
       }
       try {
@@ -380,7 +488,7 @@ export class SyncEngine {
   }
 
   private async trySummarize(
-    tf: TrackedFile,
+    unit: Unit,
     settings: Settings,
     targetAbs: string,
     siblingAbs: string | null,
@@ -404,42 +512,35 @@ export class SyncEngine {
       const placement = settings.llm.summaryPlacement;
 
       if (placement === 'sibling') {
-        const sumPath = siblingSummaryPath(targetAbs);
         await this.fs.writeFileAtomic(
-          sumPath,
+          siblingSummaryPath(targetAbs),
           `# Summary — ${filename}\n\n_Synced ${dateStr}_\n\n${summaryText}\n`,
         );
         return { ok: true };
       }
-
-      // callout / frontmatter: edit the note. For keep-both leave the user's
-      // file untouched and annotate the .upstream copy instead.
       const fileToEdit = decision.writeTarget !== null ? targetAbs : siblingAbs;
       if (fileToEdit && (await this.fs.exists(fileToEdit))) {
         const current = await this.fs.readFile(fileToEdit);
-        await this.fs.writeFileAtomic(
-          fileToEdit,
-          applyInlineSummary(current, summaryText, placement, dateStr),
-        );
+        await this.fs.writeFileAtomic(fileToEdit, applyInlineSummary(current, summaryText, placement, dateStr));
       }
       return { ok: true };
     } catch (e) {
-      this.logger.warn(`summary failed for ${tf.id}`, e);
+      this.logger.warn(`summary failed for ${unit.unitId}`, e);
       return { ok: false, error: (e as Error).message };
     }
   }
 
   private async tryPushBack(
-    tf: TrackedFile,
+    unit: Unit,
     settings: Settings,
     targetAbs: string,
     writer: GitWriter,
     fm: FileManifest,
   ): Promise<{ ok: boolean; commitSha?: string | null; error?: string }> {
     try {
-      const content = await this.fs.readFile(targetAbs); // post-summary content
-      const remotePath = pushBackPath(settings.pushBack.pathPrefix, tf.target.relativePath);
-      const message = `sync: ${tf.target.relativePath} ← ${tf.source.owner}/${tf.source.repo}`;
+      const content = await this.fs.readFile(targetAbs);
+      const remotePath = pushBackPath(settings.pushBack.pathPrefix, unit.targetRelPath);
+      const message = `sync: ${unit.targetRelPath}`;
       const r = await writer.push(
         {
           owner: settings.pushBack.owner,
@@ -455,65 +556,99 @@ export class SyncEngine {
     } catch (e) {
       const error = (e as Error).message;
       fm.lastPushBack = { ts: this.clock.isoNow(), commitSha: null, ok: false, error };
-      this.logger.warn(`push-back failed for ${tf.id}`, e);
+      this.logger.warn(`push-back failed for ${unit.unitId}`, e);
       return { ok: false, error };
     }
   }
 
-  // ----- conflict resolution / versions / revert -----
-  async resolveConflict(id: string, resolvedContent: string): Promise<SyncFileResult> {
+  // ----- units / versions / conflicts -----
+  private async resolveUnit(
+    unitId: string,
+  ): Promise<{ tf: TrackedFile; sourcePath: string; targetRelPath: string; subPath: string }> {
+    const watch = await this.config.loadWatchConfig();
+    const exact = watch.tracked.find((t) => t.id === unitId);
+    if (exact) {
+      return {
+        tf: exact,
+        sourcePath: exact.source.path,
+        targetRelPath: exact.target.relativePath,
+        subPath: '',
+      };
+    }
+    const owner = watch.tracked.find((t) => unitId.startsWith(t.id + '/'));
+    if (!owner) throw new Error(`no tracked unit ${unitId}`);
+    const subPath = unitId.slice(owner.id.length + 1);
+    return {
+      tf: owner,
+      sourcePath: joinRel(owner.source.path, subPath),
+      targetRelPath: joinRel(owner.target.relativePath, subPath),
+      subPath,
+    };
+  }
+
+  async listUnits(trackedId: string): Promise<UnitInfo[]> {
+    const watch = await this.config.loadWatchConfig();
+    const manifest = await this.config.loadManifest();
+    const tf = watch.tracked.find((t) => t.id === trackedId);
+    if (!tf) throw new Error(`no tracked entry with id ${trackedId}`);
+    if (tf.kind !== 'dir') {
+      return [
+        {
+          unitId: tf.id,
+          subPath: '',
+          targetRelPath: tf.target.relativePath,
+          manifest: manifest.files[tf.id] ?? null,
+        },
+      ];
+    }
+    const prefix = tf.id + '/';
+    const out: UnitInfo[] = [];
+    for (const [key, fm] of Object.entries(manifest.files)) {
+      if (!key.startsWith(prefix)) continue;
+      const subPath = key.slice(prefix.length);
+      out.push({ unitId: key, subPath, targetRelPath: joinRel(tf.target.relativePath, subPath), manifest: fm });
+    }
+    out.sort((a, b) => a.subPath.localeCompare(b.subPath));
+    return out;
+  }
+
+  async resolveConflict(unitId: string, resolvedContent: string): Promise<SyncFileResult> {
     if (hasConflictMarkers(resolvedContent)) {
       throw new Error('resolved content still contains conflict markers');
     }
     const settings = await this.config.loadSettings();
-    const watch = await this.config.loadWatchConfig();
     const manifest = await this.config.loadManifest();
-    const tf = watch.tracked.find((t) => t.id === id);
-    if (!tf) throw new Error(`no tracked file with id ${id}`);
-    let fm = manifest.files[id];
+    const u = await this.resolveUnit(unitId);
+    const ref = u.tf.source.ref || settings.github.defaultBranchFallback;
+    let fm = manifest.files[unitId];
     if (!fm) {
       fm = emptyFileManifest();
-      manifest.files[id] = fm;
+      manifest.files[unitId] = fm;
     }
 
-    const targetAbs = vaultJoin(settings.vaultRoot, tf.target.relativePath);
+    const targetAbs = vaultJoin(settings.vaultRoot, u.targetRelPath);
     if (await this.fs.exists(targetAbs)) {
-      const cur = await this.fs.readFile(targetAbs);
-      await this.snapshot(id, fm, 'backup', cur, null, settings.snapshotRetention);
+      await this.snapshot(unitId, fm, 'backup', await this.fs.readFile(targetAbs), null, settings.snapshotRetention);
     }
     await this.fs.writeFileAtomic(targetAbs, resolvedContent);
 
-    // Advance base to the upstream we are reconciling against.
     const clients = await this.buildClients(settings);
-    const ref = tf.source.ref || settings.github.defaultBranchFallback;
-    const upstream = await clients.reader.read(
-      tf.source.owner,
-      tf.source.repo,
-      tf.source.path,
-      ref,
-    );
+    const upstream = await clients.reader.read(u.tf.source.owner, u.tf.source.repo, u.sourcePath, ref);
     if (upstream) {
-      const snapRel = await this.snapshot(
-        id,
-        fm,
-        'upstream',
-        upstream.content,
-        upstream.sha,
-        settings.snapshotRetention,
-      );
+      const snapRel = await this.snapshot(unitId, fm, 'upstream', upstream.content, upstream.sha, settings.snapshotRetention);
       fm.baseSnapshotPath = snapRel;
       fm.lastSyncedSha = upstream.sha;
       fm.lastSyncedAt = this.clock.isoNow();
     }
-    await this.snapshot(id, fm, 'resolved', resolvedContent, upstream?.sha ?? null, settings.snapshotRetention);
+    await this.snapshot(unitId, fm, 'resolved', resolvedContent, upstream?.sha ?? null, settings.snapshotRetention);
     fm.openConflict = false;
     fm.lastResult = 'merged';
     await this.config.saveManifest(manifest);
 
     return {
-      id,
-      relativePath: tf.target.relativePath,
-      source: srcLabel(tf),
+      id: unitId,
+      relativePath: u.targetRelPath,
+      source: srcLabel(u.tf.source.owner, u.tf.source.repo, u.sourcePath, ref),
       result: 'merged',
       upstreamSha: upstream?.sha,
       changed: true,
@@ -521,64 +656,76 @@ export class SyncEngine {
     };
   }
 
-  async listVersions(id: string): Promise<VersionEntry[]> {
+  async listVersions(unitId: string): Promise<VersionEntry[]> {
     const manifest = await this.config.loadManifest();
-    return manifest.files[id]?.versionHistory ?? [];
+    return manifest.files[unitId]?.versionHistory ?? [];
   }
 
-  async readVersion(id: string, version: number | 'current'): Promise<{ content: string; label: string }> {
-    const settings = await this.config.loadSettings();
-    const watch = await this.config.loadWatchConfig();
-    const manifest = await this.config.loadManifest();
+  async readVersion(unitId: string, version: number | 'current'): Promise<{ content: string; label: string }> {
     if (version === 'current') {
-      const tf = watch.tracked.find((t) => t.id === id);
-      if (!tf) throw new Error(`no tracked file with id ${id}`);
-      const abs = vaultJoin(settings.vaultRoot, tf.target.relativePath);
+      const settings = await this.config.loadSettings();
+      const u = await this.resolveUnit(unitId);
+      const abs = vaultJoin(settings.vaultRoot, u.targetRelPath);
       const content = (await this.fs.exists(abs)) ? await this.fs.readFile(abs) : '';
       return { content, label: 'current (vault)' };
     }
-    const entry = manifest.files[id]?.versionHistory.find((v) => v.version === version);
-    if (!entry) throw new Error(`no version ${version} for ${id}`);
+    const manifest = await this.config.loadManifest();
+    const entry = manifest.files[unitId]?.versionHistory.find((v) => v.version === version);
+    if (!entry) throw new Error(`no version ${version} for ${unitId}`);
     return { content: await this.snapshots.read(entry.snapshotPath), label: `v${entry.version} ${entry.kind}` };
   }
 
   async getDiff(
-    id: string,
+    unitId: string,
     from: number | 'current',
     to: number | 'current',
   ): Promise<{ fromContent: string; toContent: string; patch: string; fromLabel: string; toLabel: string }> {
-    const f = await this.readVersion(id, from);
-    const t = await this.readVersion(id, to);
+    const f = await this.readVersion(unitId, from);
+    const t = await this.readVersion(unitId, to);
     const patch = createTwoFilesPatch(f.label, t.label, f.content, t.content, f.label, t.label);
     return { fromContent: f.content, toContent: t.content, patch, fromLabel: f.label, toLabel: t.label };
   }
 
-  async revert(id: string, version: number): Promise<string> {
+  async revert(unitId: string, version: number): Promise<string> {
     const settings = await this.config.loadSettings();
-    const watch = await this.config.loadWatchConfig();
     const manifest = await this.config.loadManifest();
-    const tf = watch.tracked.find((t) => t.id === id);
-    if (!tf) throw new Error(`no tracked file with id ${id}`);
-    let fm = manifest.files[id];
+    const u = await this.resolveUnit(unitId);
+    let fm = manifest.files[unitId];
     if (!fm) {
       fm = emptyFileManifest();
-      manifest.files[id] = fm;
+      manifest.files[unitId] = fm;
     }
     const entry = fm.versionHistory.find((v) => v.version === version);
-    if (!entry) throw new Error(`no version ${version} for ${id}`);
+    if (!entry) throw new Error(`no version ${version} for ${unitId}`);
     const content = await this.snapshots.read(entry.snapshotPath);
-    const abs = vaultJoin(settings.vaultRoot, tf.target.relativePath);
+    const abs = vaultJoin(settings.vaultRoot, u.targetRelPath);
     if (await this.fs.exists(abs)) {
-      const cur = await this.fs.readFile(abs);
-      await this.snapshot(id, fm, 'backup', cur, null, settings.snapshotRetention);
+      await this.snapshot(unitId, fm, 'backup', await this.fs.readFile(abs), null, settings.snapshotRetention);
     }
     await this.fs.writeFileAtomic(abs, content);
-    await this.snapshot(id, fm, 'reverted', content, entry.upstreamSha, settings.snapshotRetention);
+    await this.snapshot(unitId, fm, 'reverted', content, entry.upstreamSha, settings.snapshotRetention);
     await this.config.saveManifest(manifest);
     return content;
   }
 
-  // ----- helpers for the "add file" UI -----
+  // ----- "add entry" helpers -----
+  parseSource(input: string): ParsedSource | null {
+    return parseGithubSource(input);
+  }
+
+  async listBranches(
+    owner: string,
+    repo: string,
+  ): Promise<{ branches: string[]; defaultBranch: string | null }> {
+    const settings = await this.config.loadSettings();
+    const clients = await this.buildClients(settings);
+    const [branches, info] = await Promise.all([
+      clients.gh.listBranches(owner, repo),
+      clients.gh.getRepoInfo(owner, repo).catch(() => null),
+    ]);
+    return { branches, defaultBranch: info?.defaultBranch ?? null };
+  }
+
   async previewUpstream(
     owner: string,
     repo: string,
@@ -597,6 +744,31 @@ export class SyncEngine {
       this.logger.warn('listCommits failed (non-fatal)', e);
     }
     return { content: file.content, sha: file.sha, size: file.size, commits };
+  }
+
+  async previewFolder(
+    owner: string,
+    repo: string,
+    p: string,
+    ref?: string,
+    includeGlob = '**/*.md',
+  ): Promise<{ files: string[]; total: number; truncated: boolean }> {
+    const settings = await this.config.loadSettings();
+    const clients = await this.buildClients(settings);
+    const effRef = ref || settings.github.defaultBranchFallback;
+    const tree = await clients.gh.listTree(owner, repo, effRef);
+    const base = p.replace(/\/+$/, '');
+    const prefix = base ? base + '/' : '';
+    const re = globToRegExp(includeGlob);
+    const files: string[] = [];
+    for (const e of tree.entries) {
+      if (e.type !== 'blob') continue;
+      if (prefix && !e.path.startsWith(prefix)) continue;
+      const rel = prefix ? e.path.slice(prefix.length) : e.path;
+      if (!rel || !re.test(rel)) continue;
+      files.push(e.path);
+    }
+    return { files, total: files.length, truncated: tree.truncated };
   }
 }
 

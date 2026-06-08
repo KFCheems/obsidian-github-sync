@@ -1,16 +1,15 @@
 import type {
   Settings,
   TrackedFile,
-  FileManifest,
   VersionEntry,
   SyncFileResult,
   SyncRunResult,
+  OverviewRow,
+  UnitInfo,
+  ParsedSource,
 } from '@obsync/engine';
 
-export interface OverviewRow {
-  tracked: TrackedFile;
-  manifest: FileManifest | null;
-}
+export type { OverviewRow, UnitInfo, ParsedSource };
 
 export interface SecretStatus {
   hasGithubToken: boolean;
@@ -26,7 +25,6 @@ export interface ScheduleStatus {
   schtasksFrequency: string;
   schtasksTime: string;
   schtasksModifier: number;
-  /** True only on Windows where schtasks exists. */
   schtasksSupported: boolean;
 }
 
@@ -50,6 +48,17 @@ export interface UpstreamPreview {
   }>;
 }
 
+export interface FolderPreview {
+  files: string[];
+  total: number;
+  truncated: boolean;
+}
+
+export interface BranchInfo {
+  branches: string[];
+  defaultBranch: string | null;
+}
+
 export interface DiffResult {
   fromContent: string;
   toContent: string;
@@ -65,7 +74,7 @@ export type AddTrackedInput = Partial<TrackedFile> & {
 
 export type VersionSelector = number | 'current';
 
-/** The full API surface exposed on `window.obsync` (preload → main). */
+/** The full API surface exposed on `window.obsync`. */
 export interface ObsyncApi {
   getAppInfo(): Promise<AppInfo>;
 
@@ -76,17 +85,28 @@ export interface ObsyncApi {
   addTracked(input: AddTrackedInput): Promise<TrackedFile>;
   updateTracked(id: string, patch: Partial<TrackedFile>): Promise<TrackedFile>;
   removeTracked(id: string): Promise<void>;
+  listUnits(trackedId: string): Promise<UnitInfo[]>;
 
+  parseSource(input: string): Promise<ParsedSource | null>;
+  listBranches(owner: string, repo: string): Promise<BranchInfo>;
   previewUpstream(owner: string, repo: string, path: string, ref?: string): Promise<UpstreamPreview>;
+  previewFolder(
+    owner: string,
+    repo: string,
+    path: string,
+    ref?: string,
+    includeGlob?: string,
+  ): Promise<FolderPreview>;
 
   syncAll(): Promise<SyncRunResult>;
-  syncFile(id: string): Promise<SyncFileResult>;
+  /** Sync one tracked entry (all its units). Returns one result per unit. */
+  syncEntry(trackedId: string): Promise<SyncFileResult[]>;
 
-  listVersions(id: string): Promise<VersionEntry[]>;
-  getDiff(id: string, from: VersionSelector, to: VersionSelector): Promise<DiffResult>;
-  readVersion(id: string, version: VersionSelector): Promise<{ content: string; label: string }>;
-  revert(id: string, version: number): Promise<void>;
-  resolveConflict(id: string, content: string): Promise<SyncFileResult>;
+  listVersions(unitId: string): Promise<VersionEntry[]>;
+  getDiff(unitId: string, from: VersionSelector, to: VersionSelector): Promise<DiffResult>;
+  readVersion(unitId: string, version: VersionSelector): Promise<{ content: string; label: string }>;
+  revert(unitId: string, version: number): Promise<void>;
+  resolveConflict(unitId: string, content: string): Promise<SyncFileResult>;
 
   getSecretStatus(): Promise<SecretStatus>;
   setGithubToken(token: string | null): Promise<void>;
@@ -103,7 +123,6 @@ export interface ObsyncApi {
   openVaultFile(relativePath: string): Promise<void>;
 }
 
-/** Channel names = method names. Single source of truth for both sides. */
 export const API_METHODS: (keyof ObsyncApi)[] = [
   'getAppInfo',
   'getSettings',
@@ -112,9 +131,13 @@ export const API_METHODS: (keyof ObsyncApi)[] = [
   'addTracked',
   'updateTracked',
   'removeTracked',
+  'listUnits',
+  'parseSource',
+  'listBranches',
   'previewUpstream',
+  'previewFolder',
   'syncAll',
-  'syncFile',
+  'syncEntry',
   'listVersions',
   'getDiff',
   'readVersion',
