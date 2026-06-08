@@ -215,14 +215,17 @@ export function SettingsView(props: {
       </div>
 
       <div className="card">
-        <h4>定时同步</h4>
+        <h4>定时检测与自动更新</h4>
+        <div className="sub">
+          按间隔自动检测每个追踪项的上游是否有更新，有更新就自动同步进 vault（文件夹会用一次列表高效判断、只下载有变化的文件）。应用启动约 10 秒后也会先检测一次；有更新时弹系统通知。
+        </div>
         <label className="checkbox" style={{ marginBottom: 10 }}>
           <input
             type="checkbox"
             checked={s.schedule.residentEnabled}
             onChange={(e) => update((d) => (d.schedule.residentEnabled = e.target.checked))}
           />
-          应用常驻时按间隔自动同步
+          应用常驻时按间隔自动检测并同步
         </label>
         <div className="field" style={{ maxWidth: 240 }}>
           <label>间隔（分钟）</label>

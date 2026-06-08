@@ -115,6 +115,8 @@ export interface GithubState {
   defaultBranch: string;
   /** Recursive tree entries (repo-wide) for the git/trees endpoint. */
   tree: Array<{ path: string; type: 'blob' | 'tree' }>;
+  /** Count of Contents-API file downloads (to assert the skip avoids them). */
+  contentReads: number;
 }
 
 export function newGithubState(partial?: Partial<GithubState>): GithubState {
@@ -128,6 +130,7 @@ export function newGithubState(partial?: Partial<GithubState>): GithubState {
     branches: ['main'],
     defaultBranch: 'main',
     tree: [],
+    contentReads: 0,
     ...partial,
   };
 }
@@ -159,8 +162,16 @@ export function makeGithubFetch(state: GithubState): FetchLike {
 
     const pathname = new URL(url).pathname;
     if (pathname.includes('/git/trees/')) {
+      const mm = pathname.match(/\/repos\/([^/]+)\/([^/]+)\/git\/trees\//);
+      const o = mm ? decodeURIComponent(mm[1]!) : '';
+      const r = mm ? decodeURIComponent(mm[2]!) : '';
       return jsonResponse({
-        tree: state.tree.map((t) => ({ path: t.path, type: t.type, sha: fakeSha(t.path), size: 0 })),
+        tree: state.tree.map((t) => {
+          const c = state.upstream.get(`${o}/${r}/${t.path}`);
+          // blob sha derives from content (as on real GitHub), so the tree sha
+          // matches the Contents-API sha for the same file.
+          return { path: t.path, type: t.type, sha: c !== undefined ? fakeSha(c) : fakeSha(t.path), size: 0 };
+        }),
         truncated: false,
       });
     }
@@ -184,11 +195,15 @@ export function makeGithubFetch(state: GithubState): FetchLike {
       const isRaw = (init?.headers?.['Accept'] ?? '').includes('raw');
       const content = state.upstream.has(key) ? state.upstream.get(key)! : state.remote.get(key);
       if (content === undefined) return jsonResponse({ message: 'Not Found' }, 404);
-      if (isRaw) return textResponse(content);
+      if (isRaw) {
+        state.contentReads++;
+        return textResponse(content);
+      }
       if (state.bigFiles.has(key)) {
         // >1MB: GitHub returns encoding "none" and empty content.
         return jsonResponse({ type: 'file', sha: fakeSha(content), size: 2_000_000, encoding: 'none', content: '' });
       }
+      state.contentReads++;
       return jsonResponse({
         type: 'file',
         sha: fakeSha(content),

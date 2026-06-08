@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Tray, Menu, nativeImage } from 'electron';
+import { app, BrowserWindow, Tray, Menu, nativeImage, Notification } from 'electron';
 import path from 'node:path';
 import type { SyncRunResult } from '@obsync/engine';
 import { registerIpc } from './ipc';
@@ -7,6 +7,7 @@ import { IntervalScheduler } from './scheduler/IntervalScheduler';
 import { logger, initLogFile } from './logger';
 
 app.setName('obsidian-github-sync');
+app.setAppUserModelId('com.obsync.desktop'); // required for Windows notifications
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -46,10 +47,28 @@ function notifyRenderer(channel: string, data: unknown): void {
   mainWindow?.webContents.send(channel, data);
 }
 
+function notifyChanges(r: SyncRunResult): void {
+  const changed = r.results.filter(
+    (x) => x.result === 'created' || x.result === 'updated' || x.result === 'merged' || x.result === 'kept-both',
+  ).length;
+  const conflicts = r.results.filter((x) => x.openConflict).length;
+  if (changed === 0 && conflicts === 0) return;
+  if (!Notification.isSupported()) return;
+  const parts: string[] = [];
+  if (changed) parts.push(`${changed} 个文件已更新`);
+  if (conflicts) parts.push(`${conflicts} 个冲突待解决`);
+  try {
+    new Notification({ title: 'Obsidian × GitHub Sync', body: parts.join('，') }).show();
+  } catch (e) {
+    logger.warn('notification failed', e);
+  }
+}
+
 async function runSyncNow(): Promise<void> {
   try {
     const r: SyncRunResult = await getEngine().syncAll();
     notifyRenderer('sync-finished', r);
+    notifyChanges(r);
     logger.info(`sync finished: ${JSON.stringify(r.counts)}`);
   } catch (e) {
     logger.error('sync failed', e);
@@ -159,6 +178,15 @@ if (!gotLock && !isSyncOnce) {
     createWindow();
     setupTray();
     await rescheduleResident();
+
+    // Check upstream shortly after launch (not only after a full interval),
+    // so "open the app → it auto-updates" works as expected.
+    try {
+      const st = await getConfigStore().loadSettings();
+      if (st.schedule.residentEnabled) setTimeout(() => void runSyncNow(), 10_000);
+    } catch (e) {
+      logger.warn('startup check skipped', e);
+    }
   });
 
   app.on('activate', () => {

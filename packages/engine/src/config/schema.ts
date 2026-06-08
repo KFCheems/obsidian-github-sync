@@ -93,7 +93,7 @@ export const SettingsSchema = z.object({
   schedule: z
     .object({
       residentEnabled: z.boolean().default(true),
-      residentIntervalMinutes: z.number().int().positive().default(60),
+      residentIntervalMinutes: z.number().int().positive().default(30),
       schtasksRegistered: z.boolean().default(false),
       schtasksName: z.string().default('ObsidianGithubSync'),
       schtasksFrequency: z.enum(['MINUTE', 'HOURLY', 'DAILY', 'ONLOGON']).default('DAILY'),
@@ -143,6 +143,8 @@ export const FileManifestSchema = z.object({
   /** GitHub blob sha of the upstream file last applied. */
   lastSyncedSha: z.string().nullable().default(null),
   lastSyncedAt: z.string().nullable().default(null),
+  /** Last time we checked upstream for this file (even if unchanged). */
+  lastCheckedAt: z.string().nullable().default(null),
   /** Snapshot path (relative to data dir) of the last-synced upstream = merge base. */
   baseSnapshotPath: z.string().nullable().default(null),
   lastResult: z.string().default('never'),

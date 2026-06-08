@@ -112,7 +112,12 @@ export function TrackedFiles(props: TrackedFilesProps) {
                     )}
                   </td>
                   <td style={{ color: 'var(--fg-dim)', fontSize: 12 }}>
-                    {fmtDate(isDir ? r.dir?.lastSyncedAt : r.manifest?.lastSyncedAt)}
+                    <div>{fmtDate(isDir ? r.dir?.lastSyncedAt : r.manifest?.lastSyncedAt)}</div>
+                    {(isDir ? r.dir?.lastCheckedAt : r.manifest?.lastCheckedAt) && (
+                      <div style={{ fontSize: 11, opacity: 0.7 }}>
+                        检查 {fmtDate(isDir ? r.dir?.lastCheckedAt : r.manifest?.lastCheckedAt)}
+                      </div>
+                    )}
                   </td>
                   <td>
                     <div className="row-actions">

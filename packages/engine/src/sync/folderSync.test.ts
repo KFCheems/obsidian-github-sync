@@ -77,6 +77,40 @@ describe('SyncEngine folder tracking', () => {
     expect(vget(fs, 'Imported/c.md')).toBe('C1');
   });
 
+  it('skips downloading unchanged folder files (cheap detection via tree sha)', async () => {
+    const state = newGithubState();
+    state.tree = [
+      { path: 'docs/a.md', type: 'blob' },
+      { path: 'docs/b.md', type: 'blob' },
+    ];
+    state.upstream.set('o/r/docs/a.md', 'A1');
+    state.upstream.set('o/r/docs/b.md', 'B1');
+    const { engine } = makeEngine(state);
+    const s = await engine.getSettings();
+    s.vaultRoot = VAULT;
+    await engine.saveSettings(s);
+    await engine.addTracked({
+      kind: 'dir',
+      source: { owner: 'o', repo: 'r', path: 'docs', ref: 'main' },
+      target: { relativePath: 'Imported' },
+      mergeMode: 'overwrite',
+    });
+
+    await engine.syncAll();
+    const afterFirst = state.contentReads;
+    expect(afterFirst).toBe(2);
+
+    // Nothing changed upstream → re-check downloads nothing.
+    const run = await engine.syncAll();
+    expect(run.results.every((r) => r.result === 'unchanged')).toBe(true);
+    expect(state.contentReads).toBe(afterFirst);
+
+    // Only b.md changes → only b.md is fetched.
+    state.upstream.set('o/r/docs/b.md', 'B2');
+    await engine.syncAll();
+    expect(state.contentReads).toBe(afterFirst + 1);
+  });
+
   it('lists branches + default branch', async () => {
     const state = newGithubState({ branches: ['main', 'dev'], defaultBranch: 'dev' });
     const { engine } = makeEngine(state);

@@ -67,6 +67,8 @@ interface Unit {
   targetRelPath: string;
   /** Path within the folder (for dir entries); "" for file entries. */
   subPath: string;
+  /** Blob sha known cheaply from the tree (dir entries) — lets us skip unchanged files. */
+  knownSha?: string;
 }
 
 export interface OverviewRow {
@@ -78,6 +80,7 @@ export interface OverviewRow {
     fileCount: number;
     conflictCount: number;
     lastSyncedAt: string | null;
+    lastCheckedAt: string | null;
     counts: Record<string, number>;
   } | null;
 }
@@ -145,6 +148,7 @@ export class SyncEngine {
       let fileCount = 0;
       let conflictCount = 0;
       let lastSyncedAt: string | null = null;
+      let lastCheckedAt: string | null = null;
       for (const [key, fm] of Object.entries(manifest.files)) {
         if (!key.startsWith(prefix)) continue;
         fileCount++;
@@ -153,8 +157,15 @@ export class SyncEngine {
         if (fm.lastSyncedAt && (!lastSyncedAt || fm.lastSyncedAt > lastSyncedAt)) {
           lastSyncedAt = fm.lastSyncedAt;
         }
+        if (fm.lastCheckedAt && (!lastCheckedAt || fm.lastCheckedAt > lastCheckedAt)) {
+          lastCheckedAt = fm.lastCheckedAt;
+        }
       }
-      return { tracked, manifest: null, dir: { fileCount, conflictCount, lastSyncedAt, counts } };
+      return {
+        tracked,
+        manifest: null,
+        dir: { fileCount, conflictCount, lastSyncedAt, lastCheckedAt, counts },
+      };
     });
   }
 
@@ -323,6 +334,7 @@ export class SyncEngine {
         sourcePath: e.path,
         targetRelPath: joinRel(tf.target.relativePath, rel),
         subPath: rel,
+        knownSha: e.sha,
       });
     }
     return units;
@@ -363,6 +375,29 @@ export class SyncEngine {
       manifest.files[unit.unitId] = fm;
     }
 
+    // Cheap change detection for folder units: the tree gave us the blob sha
+    // without downloading. If it matches what we last applied and the local
+    // file is still present, there is nothing to do — skip the download.
+    if (
+      unit.knownSha &&
+      fm.lastSyncedSha &&
+      unit.knownSha === fm.lastSyncedSha &&
+      fm.baseSnapshotPath &&
+      (await this.fs.exists(targetAbs))
+    ) {
+      fm.lastCheckedAt = this.clock.isoNow();
+      fm.lastResult = 'unchanged';
+      return {
+        id: unit.unitId,
+        relativePath: unit.targetRelPath,
+        source,
+        result: 'unchanged',
+        changed: false,
+        openConflict: fm.openConflict,
+        upstreamSha: unit.knownSha,
+      };
+    }
+
     const upstream = await clients.reader.read(tf.source.owner, tf.source.repo, unit.sourcePath, ref);
     if (!upstream) {
       fm.lastResult = 'error';
@@ -376,6 +411,7 @@ export class SyncEngine {
         error: `upstream file not found: ${unit.sourcePath}@${ref}`,
       };
     }
+    fm.lastCheckedAt = this.clock.isoNow();
 
     const ours = (await this.fs.exists(targetAbs)) ? await this.fs.readFile(targetAbs) : null;
     const base = await this.snapshots.readIfExists(fm.baseSnapshotPath);
