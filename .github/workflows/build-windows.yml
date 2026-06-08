@@ -1,14 +1,12 @@
 name: build-windows
 
-# 手动触发出包；推送 v* 标签时构建并发布正式 Release（永久资产）。
+# 手动触发，或推送 v* 标签时，在云端原生 Windows runner 构建 Windows 安装包。
+# 产物作为 artifact 上传；正式 Release 由仓库属主用自己的身份发布（避免机器人署名）。
 on:
   workflow_dispatch:
   push:
     tags:
       - 'v*'
-
-permissions:
-  contents: write # 允许 GITHUB_TOKEN 创建 Release
 
 jobs:
   build:
@@ -40,23 +38,3 @@ jobs:
             packages/desktop/release/*.zip
             packages/desktop/release/*.exe
           if-no-files-found: error
-
-      - name: Publish Release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            packages/desktop/release/*.zip
-            packages/desktop/release/*.exe
-          body: |
-            **Obsidian × GitHub Sync** — 把 GitHub 上的 Markdown 更新定时同步到本地 Obsidian vault。
-
-            ### 下载（任选其一）
-            - `*.zip` —— 解压到一个固定文件夹，双击 `Obsidian GitHub Sync.exe` 即用。**要用系统计划任务做无人值守定时，请用这个**（exe 路径稳定）。
-            - `*portable*.exe` —— 单文件免安装，直接运行。
-
-            ### 首次使用
-            设置 → 选择 Obsidian vault 文件夹、填 GitHub PAT（点测试）、(可选) 开回推 + OpenAI 兼容摘要 → 保存 → 「追踪文件 → 添加文件」开始。详见仓库 README。
-
-            ### 功能
-            定时同步 + 版本 diff；三种合并模式（覆盖 / 增量三方合并 / 两版都留）；OpenAI 兼容 AI 摘要；回推到你自己的私有仓库；应用常驻 + Windows 计划任务定时。
