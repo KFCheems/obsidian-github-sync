@@ -1,18 +1,18 @@
 import type { UpstreamFile } from '../github/GitReader.js';
 import type { GithubCommit, TreeEntry } from '../github/GithubClient.js';
 import type { PushTarget, PushResult } from '../github/GitWriter.js';
+import type { TrackedFile } from '../config/schema.js';
 
 /**
- * Provider-neutral seam for reading a remote content source. GitHub is the only
- * implementation today (see `GithubRemote`); other providers (GitLab/Gitea, raw
- * URL, local folder) plug in here without touching `SyncEngine`.
- *
- * Increment 1 keeps GitHub's `{owner, repo}` addressing and types verbatim so
- * the refactor is behavior-neutral; a later increment promotes these to a
- * neutral `SourceLocation` + types and adds a `provider` discriminant.
+ * Provider-neutral seam for reading a remote content source. `read` routes by
+ * the tracked source's `provider` (GitHub today, raw URL added in increment 2);
+ * the tree/branch/commit methods are GitHub/dir/UI concepts kept `{owner, repo}`
+ * (a url source is file-only and never calls them).
  */
 export interface RemoteSource {
-  read(owner: string, repo: string, path: string, ref?: string): Promise<UpstreamFile | null>;
+  /** Read one file. `subPath` is the resolved upstream path (for dir units); the
+   *  url provider ignores it and fetches `source.url`. */
+  read(source: TrackedFile['source'], subPath: string, ref: string): Promise<UpstreamFile | null>;
   listTree(
     owner: string,
     repo: string,

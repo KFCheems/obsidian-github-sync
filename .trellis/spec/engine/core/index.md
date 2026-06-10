@@ -22,7 +22,8 @@ stop — route it through a port instead.
 | `src/config/` | `schema.ts` (zod shapes for every persisted JSON) + `ConfigStore` (load/save). |
 | `src/merge/` | Pure merge logic: `decideMerge`, `threeWayMerge`, conflict markers. |
 | `src/sync/` | `SyncEngine` orchestrator + `SyncResult` types. The only place IO and pure logic meet. |
-| `src/github/` | `GithubClient`, `GitReader`, `GitWriter` — REST building blocks over the `Http` port. |
+| `src/remote/` | `RemoteSource`/`RemoteSink` seam + `makeRemote` factory. `SyncEngine` reads/pushes only through these; `read` routes by `source.provider` (github / url). |
+| `src/github/` | `GithubClient`, `GitReader`, `GitWriter` — REST building blocks (a `RemoteSource` impl wraps them). |
 | `src/summarize/` | Optional LLM summaries (`Summarizer`, prompt templates, summary writer). |
 | `src/versioning/` | `SnapshotStore` — version snapshots on disk via the `Filesystem` port. |
 | `src/util/` | Pure helpers: `paths`, `glob`, `text`, `parseGithubSource`. |

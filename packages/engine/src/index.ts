@@ -33,6 +33,7 @@ export {
   SummaryPlacementSchema,
   KeepBothModeSchema,
   SourceKindSchema,
+  SourceProviderSchema,
   emptyFileManifest,
   MERGE_MODES,
   type Settings,
@@ -46,6 +47,9 @@ export {
   type SummaryPlacement,
   type KeepBothMode,
   type SourceKind,
+  type SourceProvider,
+  type TrackedSourceInput,
+  type TrackedFilePatch,
 } from './config/schema.js';
 export { ConfigStore } from './config/ConfigStore.js';
 

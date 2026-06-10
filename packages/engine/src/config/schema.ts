@@ -23,30 +23,73 @@ export type SummaryPlacement = z.infer<typeof SummaryPlacementSchema>;
 export const SourceKindSchema = z.enum(['file', 'dir']);
 export type SourceKind = z.infer<typeof SourceKindSchema>;
 
-export const TrackedFileSchema = z.object({
-  id: z.string().min(1),
-  /** "file" = one upstream file; "dir" = a folder (synced to many files). */
-  kind: SourceKindSchema.default('file'),
-  source: z.object({
-    owner: z.string().min(1),
-    repo: z.string().min(1),
-    /** File path, or folder path for kind="dir" ("" = repo root). */
-    path: z.string().default(''),
-    ref: z.string().min(1).default('main'),
-  }),
-  target: z.object({
-    /** Vault-relative path (POSIX). For kind="dir" this is the destination folder. */
-    relativePath: z.string().min(1),
-  }),
-  /** Only for kind="dir": which files under the folder to sync. */
-  includeGlob: z.string().default('**/*.md'),
-  mergeMode: MergeModeSchema.default('keepBoth'),
-  keepBothMode: KeepBothModeSchema.default('latest'),
-  summarize: z.boolean().default(false),
-  pushBack: z.boolean().default(false),
-  enabled: z.boolean().default(true),
-});
+/** Which remote backend addresses a tracked source. */
+export const SourceProviderSchema = z.enum(['github', 'url']);
+export type SourceProvider = z.infer<typeof SourceProviderSchema>;
+
+export const TrackedFileSchema = z
+  .object({
+    id: z.string().min(1),
+    /** "file" = one upstream file; "dir" = a folder (synced to many files). */
+    kind: SourceKindSchema.default('file'),
+    source: z
+      .object({
+        provider: SourceProviderSchema.default('github'),
+        // GitHub addressing (provider === 'github'):
+        owner: z.string().default(''),
+        repo: z.string().default(''),
+        /** File path, or folder path for kind="dir" ("" = repo root). */
+        path: z.string().default(''),
+        ref: z.string().min(1).default('main'),
+        /** Raw-URL addressing (provider === 'url'): one file's absolute URL. */
+        url: z.string().default(''),
+      })
+      .superRefine((s, ctx) => {
+        if (s.provider === 'github') {
+          if (!s.owner) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'github source requires owner', path: ['owner'] });
+          if (!s.repo) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'github source requires repo', path: ['repo'] });
+        } else if (s.provider === 'url') {
+          if (!s.url) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'url source requires url', path: ['url'] });
+        }
+      }),
+    target: z.object({
+      /** Vault-relative path (POSIX). For kind="dir" this is the destination folder. */
+      relativePath: z.string().min(1),
+    }),
+    /** Only for kind="dir": which files under the folder to sync. */
+    includeGlob: z.string().default('**/*.md'),
+    mergeMode: MergeModeSchema.default('keepBoth'),
+    keepBothMode: KeepBothModeSchema.default('latest'),
+    summarize: z.boolean().default(false),
+    pushBack: z.boolean().default(false),
+    enabled: z.boolean().default(true),
+  })
+  .superRefine((tf, ctx) => {
+    // url sources are single files only (no tree listing).
+    if (tf.source.provider === 'url' && tf.kind !== 'file') {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "url sources must use kind 'file'", path: ['kind'] });
+    }
+  });
 export type TrackedFile = z.infer<typeof TrackedFileSchema>;
+/**
+ * Input shape for creating/patching a tracked source: all fields optional (the
+ * schema fills defaults and validates per provider at parse time). Written out
+ * explicitly rather than derived from the zod type, which (being a refined
+ * object) does not infer cleanly to an all-optional shape. Lets a host pass just
+ * `{owner, repo, path, ref}` (github) or `{provider:'url', url}`.
+ */
+export interface TrackedSourceInput {
+  provider?: SourceProvider;
+  owner?: string;
+  repo?: string;
+  path?: string;
+  ref?: string;
+  url?: string;
+}
+/** Patch shape for `updateTracked`: all fields optional; the source is loosened. */
+export type TrackedFilePatch = Partial<Omit<TrackedFile, 'source'>> & {
+  source?: TrackedSourceInput;
+};
 
 export const WatchConfigSchema = z.object({
   schemaVersion: z.literal(1).default(1),

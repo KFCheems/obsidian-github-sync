@@ -9,7 +9,7 @@ import type { FetchLike } from '../ports/Http.js';
 import { nullLogger } from '../ports/Logger.js';
 
 import type { GithubCommit } from '../github/GithubClient.js';
-import { makeGithubRemote } from '../remote/GithubRemote.js';
+import { makeRemote } from '../remote/GithubRemote.js';
 import type { RemoteSource, RemoteSink } from '../remote/RemoteSource.js';
 
 import { decideMerge, type MergeDecision } from '../merge/mergeStrategies.js';
@@ -22,6 +22,8 @@ import {
   emptyFileManifest,
   type Settings,
   type TrackedFile,
+  type TrackedSourceInput,
+  type TrackedFilePatch,
   type FileManifest,
   type Manifest,
   type VersionEntry,
@@ -168,7 +170,7 @@ export class SyncEngine {
   }
 
   async addTracked(
-    input: Partial<TrackedFile> & { source: TrackedFile['source']; target: TrackedFile['target'] },
+    input: Omit<Partial<TrackedFile>, 'source'> & { source: TrackedSourceInput; target: TrackedFile['target'] },
   ): Promise<TrackedFile> {
     const watch = await this.config.loadWatchConfig();
     const tf = TrackedFileSchema.parse({ ...input, id: input.id ?? globalThis.crypto.randomUUID() });
@@ -177,7 +179,7 @@ export class SyncEngine {
     return tf;
   }
 
-  async updateTracked(id: string, patch: Partial<TrackedFile>): Promise<TrackedFile> {
+  async updateTracked(id: string, patch: TrackedFilePatch): Promise<TrackedFile> {
     const watch = await this.config.loadWatchConfig();
     const idx = watch.tracked.findIndex((t) => t.id === id);
     if (idx < 0) throw new Error(`no tracked entry with id ${id}`);
@@ -304,7 +306,10 @@ export class SyncEngine {
 
   private async expandUnits(tf: TrackedFile, ref: string, clients: Clients): Promise<Unit[]> {
     if (tf.kind !== 'dir') {
-      if (!tf.source.path) throw new Error('file entry has no source path');
+      // url sources address by `source.url`, not a repo path; only github needs one.
+      if (tf.source.provider === 'github' && !tf.source.path) {
+        throw new Error('file entry has no source path');
+      }
       return [
         {
           unitId: tf.id,
@@ -340,7 +345,7 @@ export class SyncEngine {
 
   private async buildClients(settings: Settings): Promise<Clients> {
     const token = await this.secrets.getGithubToken();
-    const { source, sink } = makeGithubRemote({ fetch: this.http, token, logger: this.logger });
+    const { source, sink } = makeRemote({ fetch: this.http, token, logger: this.logger });
     let llm: LlmClient | null = null;
     if (settings.llm.enabled) {
       const key = await this.secrets.getLlmApiKey();
@@ -396,7 +401,7 @@ export class SyncEngine {
       };
     }
 
-    const upstream = await clients.source.read(tf.source.owner, tf.source.repo, unit.sourcePath, ref);
+    const upstream = await clients.source.read(tf.source, unit.sourcePath, ref);
     if (!upstream) {
       fm.lastResult = 'error';
       return {
@@ -667,7 +672,7 @@ export class SyncEngine {
     await this.fs.writeFileAtomic(targetAbs, resolvedContent);
 
     const clients = await this.buildClients(settings);
-    const upstream = await clients.source.read(u.tf.source.owner, u.tf.source.repo, u.sourcePath, ref);
+    const upstream = await clients.source.read(u.tf.source, u.sourcePath, ref);
     if (upstream) {
       const snapRel = await this.snapshot(unitId, fm, 'upstream', upstream.content, upstream.sha, settings.snapshotRetention);
       fm.baseSnapshotPath = snapRel;
@@ -769,7 +774,11 @@ export class SyncEngine {
     const settings = await this.config.loadSettings();
     const clients = await this.buildClients(settings);
     const effRef = ref || settings.github.defaultBranchFallback;
-    const file = await clients.source.read(owner, repo, p, effRef);
+    const file = await clients.source.read(
+      { provider: 'github', owner, repo, path: p, ref: effRef, url: '' },
+      p,
+      effRef,
+    );
     if (!file) throw new Error(`upstream file not found: ${owner}/${repo}/${p}@${effRef}`);
     let commits: GithubCommit[] = [];
     try {

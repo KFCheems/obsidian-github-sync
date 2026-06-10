@@ -7,6 +7,8 @@ import type {
   OverviewRow,
   UnitInfo,
   ParsedSource,
+  TrackedSourceInput,
+  TrackedFilePatch,
 } from '@obsync/engine';
 
 export type { OverviewRow, UnitInfo, ParsedSource };
@@ -69,8 +71,8 @@ export interface DiffResult {
   toLabel: string;
 }
 
-export type AddTrackedInput = Partial<TrackedFile> & {
-  source: TrackedFile['source'];
+export type AddTrackedInput = Omit<Partial<TrackedFile>, 'source'> & {
+  source: TrackedSourceInput;
   target: TrackedFile['target'];
 };
 
@@ -85,7 +87,7 @@ export interface ObsyncApi {
 
   getOverview(): Promise<OverviewRow[]>;
   addTracked(input: AddTrackedInput): Promise<TrackedFile>;
-  updateTracked(id: string, patch: Partial<TrackedFile>): Promise<TrackedFile>;
+  updateTracked(id: string, patch: TrackedFilePatch): Promise<TrackedFile>;
   removeTracked(id: string): Promise<void>;
   listUnits(trackedId: string): Promise<UnitInfo[]>;
 
