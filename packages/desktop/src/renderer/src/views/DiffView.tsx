@@ -4,6 +4,33 @@ import { api } from '../api';
 import type { VersionSelector } from '../../../shared/contract';
 import type { VersionEntry } from '@obsync/engine';
 
+const LINK_RE = /https?:\/\/[^\s<>)\]}"']+/g;
+
+function linkedText(text: string) {
+  const out: Array<string | JSX.Element> = [];
+  let last = 0;
+  for (const m of text.matchAll(LINK_RE)) {
+    const url = m[0];
+    const start = m.index ?? 0;
+    if (start > last) out.push(text.slice(last, start));
+    out.push(
+      <a
+        key={`${start}-${url}`}
+        href={url}
+        onClick={(e) => {
+          e.preventDefault();
+          void api.openExternal(url);
+        }}
+      >
+        {url}
+      </a>,
+    );
+    last = start + url.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out.length ? out : text;
+}
+
 export function DiffRender({ patch }: { patch: string }) {
   if (!patch) return <div className="empty">无差异，或所选两个版本内容相同。</div>;
   const lines = patch.split('\n');
@@ -16,7 +43,7 @@ export function DiffRender({ patch }: { patch: string }) {
         else if (ln.startsWith('@@')) cls = 'hunk';
         return (
           <span className={cls} key={i}>
-            {ln || ' '}
+            {ln ? linkedText(ln) : ' '}
           </span>
         );
       })}

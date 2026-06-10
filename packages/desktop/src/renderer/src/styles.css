@@ -338,6 +338,12 @@ textarea {
   display: block;
 }
 
+.diff a {
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .toast {
   position: fixed;
   bottom: 18px;
