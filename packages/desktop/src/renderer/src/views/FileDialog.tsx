@@ -14,6 +14,10 @@ export interface FileDialogProps {
 
 export function FileDialog(props: FileDialogProps) {
   const ex = props.existing;
+  const [provider, setProvider] = useState<TrackedFile['source']['provider']>(
+    ex?.source.provider ?? 'github',
+  );
+  const [rawUrl, setRawUrl] = useState(ex?.source.url ?? '');
   const [url, setUrl] = useState('');
   const [owner, setOwner] = useState(ex?.source.owner ?? '');
   const [repo, setRepo] = useState(ex?.source.repo ?? '');
@@ -94,19 +98,36 @@ export function FileDialog(props: FileDialogProps) {
   };
 
   const save = async () => {
-    if (!owner || !repo || !target) {
-      props.showToast('请填写 owner / repo 和目标路径', 'err');
-      return;
-    }
-    if (kind === 'file' && !pathStr.trim()) {
-      props.showToast('文件类型需要填写源文件路径', 'err');
-      return;
+    if (provider === 'url') {
+      if (!rawUrl.trim() || !target.trim()) {
+        props.showToast('请填写文件 URL 和目标路径', 'err');
+        return;
+      }
+    } else {
+      if (!owner || !repo || !target) {
+        props.showToast('请填写 owner / repo 和目标路径', 'err');
+        return;
+      }
+      if (kind === 'file' && !pathStr.trim()) {
+        props.showToast('文件类型需要填写源文件路径', 'err');
+        return;
+      }
     }
     setBusy(true);
     try {
+      const source: AddTrackedInput['source'] =
+        provider === 'url'
+          ? { provider: 'url', url: rawUrl.trim() }
+          : {
+              provider: 'github',
+              owner: owner.trim(),
+              repo: repo.trim(),
+              path: pathStr.trim(),
+              ref: ref.trim() || 'main',
+            };
       const payload: AddTrackedInput = {
-        kind,
-        source: { owner: owner.trim(), repo: repo.trim(), path: pathStr.trim(), ref: ref.trim() || 'main' },
+        kind: provider === 'url' ? 'file' : kind, // url sources are file-only
+        source,
         target: { relativePath: target.trim() },
         includeGlob: includeGlob.trim() || '**/*.md',
         mergeMode,
@@ -141,6 +162,30 @@ export function FileDialog(props: FileDialogProps) {
         </>
       }
     >
+      <div className="field">
+        <label>来源类型</label>
+        <select
+          value={provider}
+          onChange={(e) => setProvider(e.target.value as TrackedFile['source']['provider'])}
+        >
+          <option value="github">GitHub 仓库</option>
+          <option value="url">任意文件 URL（直接 GET 纯文本 / Markdown）</option>
+        </select>
+      </div>
+
+      {provider === 'url' && (
+        <div className="field">
+          <label>文件 URL</label>
+          <input
+            value={rawUrl}
+            onChange={(e) => setRawUrl(e.target.value)}
+            placeholder="https://raw.githubusercontent.com/owner/repo/main/doc.md"
+          />
+        </div>
+      )}
+
+      {provider === 'github' && (
+        <>
       <div className="field">
         <label>粘贴 GitHub 链接（自动识别 owner/repo/分支/路径，文件或文件夹）</label>
         <div className="inline">
@@ -241,9 +286,15 @@ export function FileDialog(props: FileDialogProps) {
           {folderPreview.files.length > 40 ? `\n… 还有 ${folderPreview.files.length - 40} 个` : ''}
         </div>
       )}
+        </>
+      )}
 
       <div className="field" style={{ marginTop: 12 }}>
-        <label>{kind === 'dir' ? '目标文件夹（相对 vault 根）' : '目标路径（相对 vault 根）'}</label>
+        <label>
+          {provider === 'github' && kind === 'dir'
+            ? '目标文件夹（相对 vault 根）'
+            : '目标路径（相对 vault 根）'}
+        </label>
         <input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="Imported/Home.md" />
       </div>
 
