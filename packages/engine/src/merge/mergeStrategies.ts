@@ -1,5 +1,4 @@
 import type { MergeMode } from '../config/schema.js';
-import { hashContent } from '../util/text.js';
 import { threeWayMerge } from './threeWayMerge.js';
 import { wholeFileConflict } from './conflictMarkers.js';
 
@@ -53,7 +52,7 @@ export function decideMerge(mode: MergeMode, inp: MergeInputs): MergeDecision {
   // ---- First sync: no recorded base ----
   if (base === null) {
     if (ours === null) return created(theirs);
-    if (hashContent(ours) === hashContent(theirs)) {
+    if (ours === theirs) {
       // Identical already — just adopt it as the base.
       return {
         result: 'unchanged',
@@ -81,8 +80,8 @@ export function decideMerge(mode: MergeMode, inp: MergeInputs): MergeDecision {
     return created(theirs);
   }
 
-  const upstreamChanged = hashContent(base) !== hashContent(theirs);
-  const localChanged = hashContent(ours) !== hashContent(base);
+  const upstreamChanged = base !== theirs;
+  const localChanged = ours !== base;
 
   // Nothing new upstream -> nothing to bring in (any mode).
   if (!upstreamChanged) {

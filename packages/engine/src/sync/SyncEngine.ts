@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { createTwoFilesPatch } from 'diff';
 
 import type { Filesystem } from '../ports/Filesystem.js';
@@ -173,7 +172,7 @@ export class SyncEngine {
     input: Partial<TrackedFile> & { source: TrackedFile['source']; target: TrackedFile['target'] },
   ): Promise<TrackedFile> {
     const watch = await this.config.loadWatchConfig();
-    const tf = TrackedFileSchema.parse({ ...input, id: input.id ?? randomUUID() });
+    const tf = TrackedFileSchema.parse({ ...input, id: input.id ?? globalThis.crypto.randomUUID() });
     watch.tracked.push(tf);
     await this.config.saveWatchConfig(watch);
     return tf;
