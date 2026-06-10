@@ -55,8 +55,9 @@ export class MemFs implements Filesystem {
 
   async stat(p: string): Promise<FileStat | null> {
     const v = this.files.get(this.norm(p));
-    if (v === undefined) return (await this.exists(p)) ? { size: 0, mtimeMs: 0 } : null;
-    return { size: Buffer.byteLength(v, 'utf8'), mtimeMs: 0 };
+    // Absent exact key but exists() true => something lives under it => a directory.
+    if (v === undefined) return (await this.exists(p)) ? { size: 0, mtimeMs: 0, isDirectory: true } : null;
+    return { size: Buffer.byteLength(v, 'utf8'), mtimeMs: 0, isDirectory: false };
   }
 }
 

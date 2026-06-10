@@ -8,6 +8,8 @@
 export interface FileStat {
   size: number;
   mtimeMs: number;
+  /** True if the path is a directory (needed to walk a local source folder). */
+  isDirectory: boolean;
 }
 
 export interface Filesystem {

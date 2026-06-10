@@ -45,7 +45,7 @@ export class NodeFilesystem implements Filesystem {
   async stat(p: string): Promise<FileStat | null> {
     try {
       const s = await fsp.stat(p);
-      return { size: s.size, mtimeMs: s.mtimeMs };
+      return { size: s.size, mtimeMs: s.mtimeMs, isDirectory: s.isDirectory() };
     } catch {
       return null;
     }
