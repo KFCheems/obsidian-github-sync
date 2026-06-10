@@ -4,6 +4,7 @@ import { API_METHODS, type ObsyncApi } from '../shared/contract';
 import { getEngine, getConfigStore, getDataDir } from './engineHost';
 import { SafeStorageSecret, encryptSecret, encryptionAvailable } from './adapters/SafeStorageSecret';
 import { registerSchtask, unregisterSchtask, querySchtask } from './scheduler/SchtasksRegistrar';
+import { openAtLoginSupported, getOpenAtLogin, setOpenAtLogin as applyOpenAtLogin } from './autostart';
 
 export interface IpcContext {
   rescheduleResident: () => void;
@@ -104,6 +105,8 @@ export function registerIpc(ctx: IpcContext): void {
       return {
         residentEnabled: s.schedule.residentEnabled,
         residentIntervalMinutes: s.schedule.residentIntervalMinutes,
+        openAtLogin: getOpenAtLogin(),
+        openAtLoginSupported: openAtLoginSupported(),
         schtasksRegistered: registered,
         schtasksName: s.schedule.schtasksName,
         schtasksFrequency: s.schedule.schtasksFrequency,
@@ -111,6 +114,20 @@ export function registerIpc(ctx: IpcContext): void {
         schtasksModifier: s.schedule.schtasksModifier,
         schtasksSupported: supported,
       };
+    },
+    async setOpenAtLogin(enabled) {
+      if (!openAtLoginSupported()) return { ok: false, message: '当前系统不支持开机自启动' };
+      try {
+        applyOpenAtLogin(enabled);
+        // Mirror the intent into settings (OS stays the source of truth).
+        const cfg = getConfigStore();
+        const s = await cfg.loadSettings();
+        s.schedule.openAtLogin = enabled;
+        await cfg.saveSettings(s);
+        return { ok: true, message: enabled ? '已开启：登录后静默进托盘后台同步' : '已关闭开机自启动' };
+      } catch (e) {
+        return { ok: false, message: (e as Error).message };
+      }
     },
     async registerSchtask() {
       if (process.platform !== 'win32') return { ok: false, message: '仅 Windows 支持计划任务' };

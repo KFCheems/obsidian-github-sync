@@ -20,6 +20,8 @@ export interface SecretStatus {
 export interface ScheduleStatus {
   residentEnabled: boolean;
   residentIntervalMinutes: number;
+  openAtLogin: boolean;
+  openAtLoginSupported: boolean;
   schtasksRegistered: boolean;
   schtasksName: string;
   schtasksFrequency: string;
@@ -114,6 +116,7 @@ export interface ObsyncApi {
   testGithubToken(): Promise<{ ok: boolean; login?: string; error?: string }>;
 
   getScheduleStatus(): Promise<ScheduleStatus>;
+  setOpenAtLogin(enabled: boolean): Promise<{ ok: boolean; message: string }>;
   registerSchtask(): Promise<{ ok: boolean; message: string }>;
   unregisterSchtask(): Promise<{ ok: boolean; message: string }>;
 
@@ -148,6 +151,7 @@ export const API_METHODS: (keyof ObsyncApi)[] = [
   'setLlmApiKey',
   'testGithubToken',
   'getScheduleStatus',
+  'setOpenAtLogin',
   'registerSchtask',
   'unregisterSchtask',
   'pickVaultFolder',

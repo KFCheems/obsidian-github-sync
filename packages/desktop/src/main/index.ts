@@ -15,6 +15,9 @@ let scheduler: IntervalScheduler | null = null;
 let quitting = false;
 
 const isSyncOnce = process.argv.includes('--sync-once');
+// We register the login item with --hidden; a login launch then starts silently
+// in the tray. (macOS also reports wasOpenedAtLogin — checked after ready below.)
+const launchedHidden = process.argv.includes('--hidden');
 
 function trayImage(): Electron.NativeImage {
   const candidates = [
@@ -86,7 +89,7 @@ async function rescheduleResident(): Promise<void> {
   }
 }
 
-function createWindow(): void {
+function createWindow(hidden = false): void {
   mainWindow = new BrowserWindow({
     width: 1180,
     height: 800,
@@ -94,6 +97,7 @@ function createWindow(): void {
     minHeight: 600,
     title: 'Obsidian × GitHub Sync',
     autoHideMenuBar: true,
+    show: !hidden, // login-launched (hidden) → stay in tray, no window
     backgroundColor: '#1e1e2e',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
@@ -175,8 +179,13 @@ if (!gotLock && !isSyncOnce) {
       rescheduleResident: () => void rescheduleResident(),
       getMainWindow: () => mainWindow,
     });
-    createWindow();
+    // Compute hidden-start after ready (getLoginItemSettings is OS state).
+    const startHidden = launchedHidden || app.getLoginItemSettings().wasOpenedAtLogin;
+    createWindow(startHidden);
     setupTray();
+    // If we started hidden but no tray is available, there'd be no way to reach
+    // the app — fall back to showing the window.
+    if (startHidden && !tray) showWindow();
     await rescheduleResident();
 
     // Check upstream shortly after launch (not only after a full interval),

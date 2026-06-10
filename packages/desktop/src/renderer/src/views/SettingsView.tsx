@@ -75,6 +75,11 @@ export function SettingsView(props: {
     props.showToast(r.message, r.ok ? 'ok' : 'err');
     await props.onChanged();
   };
+  const toggleAutostart = async (enabled: boolean) => {
+    const r = await api.setOpenAtLogin(enabled); // OS action, applies immediately
+    props.showToast(r.message, r.ok ? 'ok' : 'err');
+    await props.onChanged();
+  };
 
   return (
     <div>
@@ -236,6 +241,17 @@ export function SettingsView(props: {
             onChange={(e) => update((d) => (d.schedule.residentIntervalMinutes = Number(e.target.value) || 60))}
           />
         </div>
+        <label className="checkbox" style={{ marginTop: 6 }}>
+          <input
+            type="checkbox"
+            checked={props.schedule.openAtLogin}
+            disabled={!props.schedule.openAtLoginSupported}
+            onChange={(e) => void toggleAutostart(e.target.checked)}
+          />
+          开机自启动（登录后静默进系统托盘，按上面的间隔后台同步）
+          {props.schedule.openAtLoginSupported ? '' : ' — 当前系统不支持'}
+        </label>
+        <div className="hint">开关即时生效，无需点「保存设置」。</div>
         <hr style={{ borderColor: 'var(--border)', opacity: 0.4 }} />
         <div className="sub">
           系统计划任务（Windows）：关掉界面 / 重启后也能到点自动跑（运行 {'<app> --sync-once'}）。

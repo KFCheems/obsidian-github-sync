@@ -94,6 +94,8 @@ export const SettingsSchema = z.object({
     .object({
       residentEnabled: z.boolean().default(true),
       residentIntervalMinutes: z.number().int().positive().default(30),
+      /** Launch the app at OS login (host-managed login item; intent mirrored here). */
+      openAtLogin: z.boolean().default(false),
       schtasksRegistered: z.boolean().default(false),
       schtasksName: z.string().default('ObsidianGithubSync'),
       schtasksFrequency: z.enum(['MINUTE', 'HOURLY', 'DAILY', 'ONLOGON']).default('DAILY'),
