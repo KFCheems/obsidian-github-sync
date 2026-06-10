@@ -8,9 +8,9 @@ import type { SecretProvider } from '../ports/SecretProvider.js';
 import type { FetchLike } from '../ports/Http.js';
 import { nullLogger } from '../ports/Logger.js';
 
-import { GithubClient, type GithubCommit } from '../github/GithubClient.js';
-import { GitReader } from '../github/GitReader.js';
-import { GitWriter } from '../github/GitWriter.js';
+import type { GithubCommit } from '../github/GithubClient.js';
+import { makeGithubRemote } from '../remote/GithubRemote.js';
+import type { RemoteSource, RemoteSink } from '../remote/RemoteSource.js';
 
 import { decideMerge, type MergeDecision } from '../merge/mergeStrategies.js';
 import { hasConflictMarkers } from '../merge/conflictMarkers.js';
@@ -53,9 +53,8 @@ export interface EngineDeps {
 }
 
 interface Clients {
-  reader: GitReader;
-  writer: GitWriter;
-  gh: GithubClient;
+  source: RemoteSource;
+  sink: RemoteSink;
   llm: LlmClient | null;
 }
 
@@ -315,7 +314,7 @@ export class SyncEngine {
         },
       ];
     }
-    const tree = await clients.gh.listTree(tf.source.owner, tf.source.repo, ref);
+    const tree = await clients.source.listTree(tf.source.owner, tf.source.repo, ref);
     if (tree.truncated) {
       this.logger.warn(`tree truncated for ${tf.source.owner}/${tf.source.repo}@${ref}; some files may be missed`);
     }
@@ -341,7 +340,7 @@ export class SyncEngine {
 
   private async buildClients(settings: Settings): Promise<Clients> {
     const token = await this.secrets.getGithubToken();
-    const gh = new GithubClient({ fetch: this.http, token, logger: this.logger });
+    const { source, sink } = makeGithubRemote({ fetch: this.http, token, logger: this.logger });
     let llm: LlmClient | null = null;
     if (settings.llm.enabled) {
       const key = await this.secrets.getLlmApiKey();
@@ -353,7 +352,7 @@ export class SyncEngine {
         });
       }
     }
-    return { reader: new GitReader(gh), writer: new GitWriter(gh), gh, llm };
+    return { source, sink, llm };
   }
 
   private async syncUnit(
@@ -397,7 +396,7 @@ export class SyncEngine {
       };
     }
 
-    const upstream = await clients.reader.read(tf.source.owner, tf.source.repo, unit.sourcePath, ref);
+    const upstream = await clients.source.read(tf.source.owner, tf.source.repo, unit.sourcePath, ref);
     if (!upstream) {
       fm.lastResult = 'error';
       return {
@@ -467,7 +466,7 @@ export class SyncEngine {
     const pushable =
       decision.result === 'created' || decision.result === 'updated' || decision.result === 'merged';
     if (tf.pushBack && settings.pushBack.enabled && pushable && decision.writeTarget !== null) {
-      pushBack = await this.tryPushBack(unit, settings, targetAbs, clients.writer, fm);
+      pushBack = await this.tryPushBack(unit, settings, targetAbs, clients.sink, fm);
     }
 
     fm.lastResult = decision.result;
@@ -569,14 +568,14 @@ export class SyncEngine {
     unit: Unit,
     settings: Settings,
     targetAbs: string,
-    writer: GitWriter,
+    sink: RemoteSink,
     fm: FileManifest,
   ): Promise<{ ok: boolean; commitSha?: string | null; error?: string }> {
     try {
       const content = await this.fs.readFile(targetAbs);
       const remotePath = pushBackPath(settings.pushBack.pathPrefix, unit.targetRelPath);
       const message = `sync: ${unit.targetRelPath}`;
-      const r = await writer.push(
+      const r = await sink.push(
         {
           owner: settings.pushBack.owner,
           repo: settings.pushBack.repo,
@@ -668,7 +667,7 @@ export class SyncEngine {
     await this.fs.writeFileAtomic(targetAbs, resolvedContent);
 
     const clients = await this.buildClients(settings);
-    const upstream = await clients.reader.read(u.tf.source.owner, u.tf.source.repo, u.sourcePath, ref);
+    const upstream = await clients.source.read(u.tf.source.owner, u.tf.source.repo, u.sourcePath, ref);
     if (upstream) {
       const snapRel = await this.snapshot(unitId, fm, 'upstream', upstream.content, upstream.sha, settings.snapshotRetention);
       fm.baseSnapshotPath = snapRel;
@@ -755,8 +754,8 @@ export class SyncEngine {
     const settings = await this.config.loadSettings();
     const clients = await this.buildClients(settings);
     const [branches, info] = await Promise.all([
-      clients.gh.listBranches(owner, repo),
-      clients.gh.getRepoInfo(owner, repo).catch(() => null),
+      clients.source.listBranches(owner, repo),
+      clients.source.getRepoInfo(owner, repo).catch(() => null),
     ]);
     return { branches, defaultBranch: info?.defaultBranch ?? null };
   }
@@ -770,11 +769,11 @@ export class SyncEngine {
     const settings = await this.config.loadSettings();
     const clients = await this.buildClients(settings);
     const effRef = ref || settings.github.defaultBranchFallback;
-    const file = await clients.reader.read(owner, repo, p, effRef);
+    const file = await clients.source.read(owner, repo, p, effRef);
     if (!file) throw new Error(`upstream file not found: ${owner}/${repo}/${p}@${effRef}`);
     let commits: GithubCommit[] = [];
     try {
-      commits = await clients.gh.listCommits(owner, repo, p, effRef, 5);
+      commits = await clients.source.listCommits(owner, repo, p, effRef, 5);
     } catch (e) {
       this.logger.warn('listCommits failed (non-fatal)', e);
     }
@@ -791,7 +790,7 @@ export class SyncEngine {
     const settings = await this.config.loadSettings();
     const clients = await this.buildClients(settings);
     const effRef = ref || settings.github.defaultBranchFallback;
-    const tree = await clients.gh.listTree(owner, repo, effRef);
+    const tree = await clients.source.listTree(owner, repo, effRef);
     const base = p.replace(/\/+$/, '');
     const prefix = base ? base + '/' : '';
     const re = globToRegExp(includeGlob);

@@ -74,6 +74,9 @@ export { GitReader, type UpstreamFile } from './github/GitReader.js';
 export { GitWriter, type PushTarget, type PushResult } from './github/GitWriter.js';
 export { HttpLlmClient, type LlmClient, type LlmConfig } from './summarize/Summarizer.js';
 
+// Remote source/sink seam (GitHub is the only implementation today)
+export type { RemoteSource, RemoteSink } from './remote/RemoteSource.js';
+
 // Utilities a host might reuse
 export {
   vaultJoin,
