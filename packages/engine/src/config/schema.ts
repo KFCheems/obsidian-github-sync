@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import { z } from 'zod';
 
 /**
@@ -24,7 +26,7 @@ export const SourceKindSchema = z.enum(['file', 'dir']);
 export type SourceKind = z.infer<typeof SourceKindSchema>;
 
 /** Which remote backend addresses a tracked source. */
-export const SourceProviderSchema = z.enum(['github', 'url']);
+export const SourceProviderSchema = z.enum(['github', 'url', 'local']);
 export type SourceProvider = z.infer<typeof SourceProviderSchema>;
 
 export const TrackedFileSchema = z
@@ -43,6 +45,8 @@ export const TrackedFileSchema = z
         ref: z.string().min(1).default('main'),
         /** Raw-URL addressing (provider === 'url'): one file's absolute URL. */
         url: z.string().default(''),
+        /** Local addressing (provider === 'local'): absolute host path to a file or folder. */
+        localRoot: z.string().default(''),
       })
       .superRefine((s, ctx) => {
         if (s.provider === 'github') {
@@ -50,6 +54,12 @@ export const TrackedFileSchema = z
           if (!s.repo) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'github source requires repo', path: ['repo'] });
         } else if (s.provider === 'url') {
           if (!s.url) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'url source requires url', path: ['url'] });
+        } else if (s.provider === 'local') {
+          if (!s.localRoot) {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'local source requires localRoot', path: ['localRoot'] });
+          } else if (!path.isAbsolute(s.localRoot)) {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'local source requires an absolute localRoot', path: ['localRoot'] });
+          }
         }
       }),
     target: z.object({
@@ -85,6 +95,7 @@ export interface TrackedSourceInput {
   path?: string;
   ref?: string;
   url?: string;
+  localRoot?: string;
 }
 /** Patch shape for `updateTracked`: all fields optional; the source is loosened. */
 export type TrackedFilePatch = Partial<Omit<TrackedFile, 'source'>> & {

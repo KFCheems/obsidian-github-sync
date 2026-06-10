@@ -4,20 +4,15 @@ import type { PushTarget, PushResult } from '../github/GitWriter.js';
 import type { TrackedFile } from '../config/schema.js';
 
 /**
- * Provider-neutral seam for reading a remote content source. `read` routes by
- * the tracked source's `provider` (GitHub today, raw URL added in increment 2);
- * the tree/branch/commit methods are GitHub/dir/UI concepts kept `{owner, repo}`
- * (a url source is file-only and never calls them).
+ * Provider-neutral seam for reading a remote content source. `read` and
+ * `listTree` route by the tracked source's `provider`; branch/repo/commit
+ * methods remain GitHub-only UI concepts.
  */
 export interface RemoteSource {
   /** Read one file. `subPath` is the resolved upstream path (for dir units); the
    *  url provider ignores it and fetches `source.url`. */
   read(source: TrackedFile['source'], subPath: string, ref: string): Promise<UpstreamFile | null>;
-  listTree(
-    owner: string,
-    repo: string,
-    ref: string,
-  ): Promise<{ entries: TreeEntry[]; truncated: boolean }>;
+  listTree(source: TrackedFile['source'], ref: string): Promise<{ entries: TreeEntry[]; truncated: boolean }>;
   listBranches(owner: string, repo: string): Promise<string[]>;
   getRepoInfo(owner: string, repo: string): Promise<{ defaultBranch: string } | null>;
   listCommits(

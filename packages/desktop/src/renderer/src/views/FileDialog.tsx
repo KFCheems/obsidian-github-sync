@@ -18,6 +18,7 @@ export function FileDialog(props: FileDialogProps) {
     ex?.source.provider ?? 'github',
   );
   const [rawUrl, setRawUrl] = useState(ex?.source.url ?? '');
+  const [localRoot, setLocalRoot] = useState(ex?.source.localRoot ?? '');
   const [url, setUrl] = useState('');
   const [owner, setOwner] = useState(ex?.source.owner ?? '');
   const [repo, setRepo] = useState(ex?.source.repo ?? '');
@@ -51,6 +52,27 @@ export function FileDialog(props: FileDialogProps) {
     const last = p.split('/').filter(Boolean).pop();
     if (k === 'dir') return `Imported/${last || repo || 'folder'}`;
     return `Imported/${last || 'note.md'}`;
+  };
+
+  const defaultLocalTarget = (k: TrackedFile['kind'], p: string) => {
+    const last = p.replace(/\\/g, '/').split('/').filter(Boolean).pop();
+    if (k === 'dir') return `Imported/${last || 'folder'}`;
+    return `Imported/${last || 'note.md'}`;
+  };
+
+  const pickLocalFolder = async () => {
+    setBusy(true);
+    try {
+      const picked = await api.pickVaultFolder();
+      if (!picked) return;
+      setLocalRoot(picked);
+      if (!target) setTarget(defaultLocalTarget('dir', picked));
+      setKind('dir');
+    } catch (e) {
+      props.showToast((e as Error).message, 'err');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const parseLink = async () => {
@@ -103,6 +125,11 @@ export function FileDialog(props: FileDialogProps) {
         props.showToast('请填写文件 URL 和目标路径', 'err');
         return;
       }
+    } else if (provider === 'local') {
+      if (!localRoot.trim() || !target.trim()) {
+        props.showToast('请填写本地路径和目标路径', 'err');
+        return;
+      }
     } else {
       if (!owner || !repo || !target) {
         props.showToast('请填写 owner / repo 和目标路径', 'err');
@@ -118,13 +145,15 @@ export function FileDialog(props: FileDialogProps) {
       const source: AddTrackedInput['source'] =
         provider === 'url'
           ? { provider: 'url', url: rawUrl.trim() }
-          : {
-              provider: 'github',
-              owner: owner.trim(),
-              repo: repo.trim(),
-              path: pathStr.trim(),
-              ref: ref.trim() || 'main',
-            };
+          : provider === 'local'
+            ? { provider: 'local', localRoot: localRoot.trim() }
+            : {
+                provider: 'github',
+                owner: owner.trim(),
+                repo: repo.trim(),
+                path: pathStr.trim(),
+                ref: ref.trim() || 'main',
+              };
       const payload: AddTrackedInput = {
         kind: provider === 'url' ? 'file' : kind, // url sources are file-only
         source,
@@ -170,6 +199,7 @@ export function FileDialog(props: FileDialogProps) {
         >
           <option value="github">GitHub 仓库</option>
           <option value="url">任意文件 URL（直接 GET 纯文本 / Markdown）</option>
+          <option value="local">本地文件 / 文件夹</option>
         </select>
       </div>
 
@@ -182,6 +212,44 @@ export function FileDialog(props: FileDialogProps) {
             placeholder="https://raw.githubusercontent.com/owner/repo/main/doc.md"
           />
         </div>
+      )}
+
+      {provider === 'local' && (
+        <>
+          <div className="row2">
+            <div className="field">
+              <label>类型</label>
+              <select value={kind} onChange={(e) => setKind(e.target.value as TrackedFile['kind'])}>
+                <option value="file">单个文件</option>
+                <option value="dir">整个文件夹</option>
+              </select>
+            </div>
+            <div className="field">
+              <label>{kind === 'dir' ? '本地文件夹路径' : '本地文件路径'}</label>
+              <div className="inline">
+                <input
+                  value={localRoot}
+                  onChange={(e) => {
+                    setLocalRoot(e.target.value);
+                    if (!target) setTarget(defaultLocalTarget(kind, e.target.value));
+                  }}
+                  placeholder={kind === 'dir' ? '/Users/me/Documents/source' : '/Users/me/Documents/source/doc.md'}
+                />
+                {kind === 'dir' && (
+                  <button className="sm" disabled={busy} onClick={pickLocalFolder}>
+                    选择…
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+          {kind === 'dir' && (
+            <div className="field">
+              <label>包含文件（glob，默认只同步 Markdown）</label>
+              <input value={includeGlob} onChange={(e) => setIncludeGlob(e.target.value)} placeholder="**/*.md" />
+            </div>
+          )}
+        </>
       )}
 
       {provider === 'github' && (
@@ -291,7 +359,7 @@ export function FileDialog(props: FileDialogProps) {
 
       <div className="field" style={{ marginTop: 12 }}>
         <label>
-          {provider === 'github' && kind === 'dir'
+          {provider !== 'url' && kind === 'dir'
             ? '目标文件夹（相对 vault 根）'
             : '目标路径（相对 vault 根）'}
         </label>

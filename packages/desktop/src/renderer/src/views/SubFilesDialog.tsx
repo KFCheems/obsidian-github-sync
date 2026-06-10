@@ -4,6 +4,21 @@ import { api } from '../api';
 import type { OverviewRow, UnitInfo } from '../../../shared/contract';
 import { resultBadge, fmtDate } from '../ui';
 
+function sourceLabel(t: OverviewRow['tracked']): string {
+  switch (t.source.provider) {
+    case 'url':
+      return t.source.url;
+    case 'local':
+      return t.source.localRoot;
+    case 'github':
+      return `${t.source.owner}/${t.source.repo}/${t.source.path || '根'}`;
+    default: {
+      const _exhaustive: never = t.source.provider;
+      return String(_exhaustive);
+    }
+  }
+}
+
 export function SubFilesDialog(props: {
   row: OverviewRow;
   onClose: () => void;
@@ -26,7 +41,7 @@ export function SubFilesDialog(props: {
 
   return (
     <Modal
-      title={`文件夹 — ${t.target.relativePath}  (${t.source.owner}/${t.source.repo}/${t.source.path || '根'})`}
+      title={`文件夹 — ${t.target.relativePath}  (${sourceLabel(t)})`}
       width={900}
       onClose={props.onClose}
       footer={

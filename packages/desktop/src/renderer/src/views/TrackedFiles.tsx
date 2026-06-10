@@ -20,6 +20,21 @@ export interface TrackedFilesProps {
   onGotoSettings: () => void;
 }
 
+function sourceLabel(t: TrackedFile): string {
+  switch (t.source.provider) {
+    case 'url':
+      return t.source.url;
+    case 'local':
+      return t.source.localRoot;
+    case 'github':
+      return `${t.source.owner}/${t.source.repo}/${t.source.path || '(根)'}@${t.source.ref}`;
+    default: {
+      const _exhaustive: never = t.source.provider;
+      return String(_exhaustive);
+    }
+  }
+}
+
 export function TrackedFiles(props: TrackedFilesProps) {
   if (!props.vaultSet) {
     return (
@@ -73,7 +88,7 @@ export function TrackedFiles(props: TrackedFilesProps) {
                       {!t.enabled && <span className="badge muted" style={{ marginLeft: 6 }}>已停用</span>}
                     </div>
                     <div className="src">
-                      {t.source.owner}/{t.source.repo}/{t.source.path || '(根)'}@{t.source.ref}
+                      {sourceLabel(t)}
                       {isDir && <span style={{ marginLeft: 6 }}>· {t.includeGlob}</span>}
                     </div>
                     <div style={{ marginTop: 4, display: 'flex', gap: 6 }}>

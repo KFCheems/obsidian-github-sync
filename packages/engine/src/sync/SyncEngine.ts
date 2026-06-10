@@ -99,8 +99,19 @@ function joinRel(base: string, rel: string): string {
   return b ? `${b}/${r}` : r;
 }
 
-function srcLabel(owner: string, repo: string, sourcePath: string, ref: string): string {
-  return `${owner}/${repo}/${sourcePath}@${ref}`;
+function srcLabel(source: TrackedFile['source'], sourcePath: string, ref: string): string {
+  switch (source.provider) {
+    case 'url':
+      return source.url;
+    case 'local':
+      return sourcePath ? path.join(source.localRoot, sourcePath) : source.localRoot;
+    case 'github':
+      return `${source.owner}/${source.repo}/${sourcePath}@${ref}`;
+    default: {
+      const _exhaustive: never = source.provider;
+      throw new Error(`unknown source provider: ${String(_exhaustive)}`);
+    }
+  }
 }
 
 export class SyncEngine {
@@ -234,7 +245,7 @@ export class SyncEngine {
           results.push({
             id: unit.unitId,
             relativePath: unit.targetRelPath,
-            source: srcLabel(tf.source.owner, tf.source.repo, unit.sourcePath, ref),
+            source: srcLabel(tf.source, unit.sourcePath, ref),
             result: 'error',
             changed: false,
             openConflict: manifest.files[unit.unitId]?.openConflict ?? false,
@@ -267,7 +278,7 @@ export class SyncEngine {
           results.push({
             id: unit.unitId,
             relativePath: unit.targetRelPath,
-            source: srcLabel(tf.source.owner, tf.source.repo, unit.sourcePath, ref),
+            source: srcLabel(tf.source, unit.sourcePath, ref),
             result: 'error',
             changed: false,
             openConflict: false,
@@ -285,7 +296,7 @@ export class SyncEngine {
     return {
       id: tf.id,
       relativePath: tf.target.relativePath,
-      source: srcLabel(tf.source.owner, tf.source.repo, tf.source.path, tf.source.ref),
+      source: srcLabel(tf.source, tf.source.path, tf.source.ref),
       result: 'skipped',
       changed: false,
       openConflict: false,
@@ -296,7 +307,7 @@ export class SyncEngine {
     return {
       id: tf.id,
       relativePath: tf.target.relativePath,
-      source: srcLabel(tf.source.owner, tf.source.repo, tf.source.path, ref),
+      source: srcLabel(tf.source, tf.source.path, ref),
       result: 'error',
       changed: false,
       openConflict: false,
@@ -313,17 +324,17 @@ export class SyncEngine {
       return [
         {
           unitId: tf.id,
-          sourcePath: tf.source.path,
+          sourcePath: tf.source.provider === 'local' ? '' : tf.source.path,
           targetRelPath: tf.target.relativePath,
           subPath: '',
         },
       ];
     }
-    const tree = await clients.source.listTree(tf.source.owner, tf.source.repo, ref);
+    const tree = await clients.source.listTree(tf.source, ref);
     if (tree.truncated) {
-      this.logger.warn(`tree truncated for ${tf.source.owner}/${tf.source.repo}@${ref}; some files may be missed`);
+      this.logger.warn(`tree truncated for ${srcLabel(tf.source, tf.source.path, ref)}; some files may be missed`);
     }
-    const base = tf.source.path.replace(/\/+$/, '');
+    const base = tf.source.provider === 'local' ? '' : tf.source.path.replace(/\/+$/, '');
     const prefix = base ? base + '/' : '';
     const re = globToRegExp(tf.includeGlob);
     const units: Unit[] = [];
@@ -345,7 +356,7 @@ export class SyncEngine {
 
   private async buildClients(settings: Settings): Promise<Clients> {
     const token = await this.secrets.getGithubToken();
-    const { source, sink } = makeRemote({ fetch: this.http, token, logger: this.logger });
+    const { source, sink } = makeRemote({ fetch: this.http, token, logger: this.logger, fs: this.fs });
     let llm: LlmClient | null = null;
     if (settings.llm.enabled) {
       const key = await this.secrets.getLlmApiKey();
@@ -368,7 +379,7 @@ export class SyncEngine {
     manifest: Manifest,
     clients: Clients,
   ): Promise<SyncFileResult> {
-    const source = srcLabel(tf.source.owner, tf.source.repo, unit.sourcePath, ref);
+    const source = srcLabel(tf.source, unit.sourcePath, ref);
     if (!settings.vaultRoot) throw new Error('vault root is not configured');
     const targetAbs = vaultJoin(settings.vaultRoot, unit.targetRelPath);
 
@@ -401,7 +412,8 @@ export class SyncEngine {
       };
     }
 
-    const upstream = await clients.source.read(tf.source, unit.sourcePath, ref);
+    const readPath = tf.source.provider === 'local' ? unit.subPath : unit.sourcePath;
+    const upstream = await clients.source.read(tf.source, readPath, ref);
     if (!upstream) {
       fm.lastResult = 'error';
       return {
@@ -411,7 +423,7 @@ export class SyncEngine {
         result: 'error',
         changed: false,
         openConflict: fm.openConflict,
-        error: `upstream file not found: ${unit.sourcePath}@${ref}`,
+        error: `upstream file not found: ${source}`,
       };
     }
     fm.lastCheckedAt = this.clock.isoNow();
@@ -609,7 +621,7 @@ export class SyncEngine {
     if (exact) {
       return {
         tf: exact,
-        sourcePath: exact.source.path,
+        sourcePath: exact.source.provider === 'local' ? '' : exact.source.path,
         targetRelPath: exact.target.relativePath,
         subPath: '',
       };
@@ -619,7 +631,7 @@ export class SyncEngine {
     const subPath = unitId.slice(owner.id.length + 1);
     return {
       tf: owner,
-      sourcePath: joinRel(owner.source.path, subPath),
+      sourcePath: owner.source.provider === 'local' ? subPath : joinRel(owner.source.path, subPath),
       targetRelPath: joinRel(owner.target.relativePath, subPath),
       subPath,
     };
@@ -672,7 +684,7 @@ export class SyncEngine {
     await this.fs.writeFileAtomic(targetAbs, resolvedContent);
 
     const clients = await this.buildClients(settings);
-    const upstream = await clients.source.read(u.tf.source, u.sourcePath, ref);
+    const upstream = await clients.source.read(u.tf.source, u.tf.source.provider === 'local' ? u.subPath : u.sourcePath, ref);
     if (upstream) {
       const snapRel = await this.snapshot(unitId, fm, 'upstream', upstream.content, upstream.sha, settings.snapshotRetention);
       fm.baseSnapshotPath = snapRel;
@@ -687,7 +699,7 @@ export class SyncEngine {
     return {
       id: unitId,
       relativePath: u.targetRelPath,
-      source: srcLabel(u.tf.source.owner, u.tf.source.repo, u.sourcePath, ref),
+      source: srcLabel(u.tf.source, u.sourcePath, ref),
       result: 'merged',
       upstreamSha: upstream?.sha,
       changed: true,
@@ -775,7 +787,7 @@ export class SyncEngine {
     const clients = await this.buildClients(settings);
     const effRef = ref || settings.github.defaultBranchFallback;
     const file = await clients.source.read(
-      { provider: 'github', owner, repo, path: p, ref: effRef, url: '' },
+      { provider: 'github', owner, repo, path: p, ref: effRef, url: '', localRoot: '' },
       p,
       effRef,
     );
@@ -799,7 +811,10 @@ export class SyncEngine {
     const settings = await this.config.loadSettings();
     const clients = await this.buildClients(settings);
     const effRef = ref || settings.github.defaultBranchFallback;
-    const tree = await clients.source.listTree(owner, repo, effRef);
+    const tree = await clients.source.listTree(
+      { provider: 'github', owner, repo, path: p, ref: effRef, url: '', localRoot: '' },
+      effRef,
+    );
     const base = p.replace(/\/+$/, '');
     const prefix = base ? base + '/' : '';
     const re = globToRegExp(includeGlob);
