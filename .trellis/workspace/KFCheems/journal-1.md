@@ -41,3 +41,37 @@ Renamed the app to ObSync, added legacy data/scheduled-task migration, updated R
 ### Next Steps
 
 - None - task complete
+
+
+## Session 2: Archive bootstrap guidelines
+
+**Date**: 2026-06-10
+**Task**: Archive bootstrap guidelines
+**Package**: engine
+**Branch**: `main`
+
+### Summary
+
+Committed Trellis workflow scaffolding and archived the completed bootstrap guidelines task after verifying spec layers, placeholders, package context, and default package configuration.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `b6b1a8f` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
