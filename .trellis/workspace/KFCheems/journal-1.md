@@ -75,3 +75,37 @@ Committed Trellis workflow scaffolding and archived the completed bootstrap guid
 ### Next Steps
 
 - None - task complete
+
+
+## Session 3: Fix ObSync stale token sync regression
+
+**Date**: 2026-06-11
+**Task**: Fix ObSync stale token sync regression
+**Package**: engine
+**Branch**: `main`
+
+### Summary
+
+Fixed post-release ObSync sync failures caused by rejected persisted GitHub tokens: public read-only GitHub calls now retry without credentials, safeStorage decrypt failures no longer send ciphertext as a token, sync toasts show concrete errors, and specs/tests were updated.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a3a35f2` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
