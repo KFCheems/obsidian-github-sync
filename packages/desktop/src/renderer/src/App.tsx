@@ -33,6 +33,24 @@ function countResults(rs: SyncFileResult[]): Record<string, number> {
   for (const r of rs) c[r.result] = (c[r.result] ?? 0) + 1;
   return c;
 }
+function firstSyncError(rs: SyncFileResult[]): string | null {
+  const failed = rs.find((r) => r.result === 'error' && r.error);
+  return failed?.error ?? null;
+}
+function firstAuxiliaryError(rs: SyncFileResult[]): string | null {
+  const failed = rs.find((r) => r.summary?.error || r.pushBack?.error);
+  return failed?.summary?.error ?? failed?.pushBack?.error ?? null;
+}
+function compactError(message: string): string {
+  return message.length > 120 ? `${message.slice(0, 119)}…` : message;
+}
+function runToast(prefix: string, counts: Record<string, number>, results: SyncFileResult[]): { msg: string; cls: 'err' | 'ok' } {
+  const syncError = firstSyncError(results);
+  if (syncError) return { msg: `${prefix}失败：${compactError(syncError)}`, cls: 'err' };
+  const auxiliaryError = firstAuxiliaryError(results);
+  if (auxiliaryError) return { msg: `${prefix}完成：${summarizeCounts(counts)}；附加步骤失败：${compactError(auxiliaryError)}`, cls: 'err' };
+  return { msg: `${prefix}完成：${summarizeCounts(counts)}`, cls: 'ok' };
+}
 const errMsg = (e: unknown) => (e as Error)?.message ?? String(e);
 
 export function App() {
@@ -89,7 +107,8 @@ export function App() {
       const r = await api.syncAll();
       setLastRun(r);
       await refresh();
-      showToast(`同步完成：${summarizeCounts(r.counts)}`, (r.counts['error'] ?? 0) > 0 ? 'err' : 'ok');
+      const toast = runToast('同步', r.counts, r.results);
+      showToast(toast.msg, toast.cls);
     } catch (e) {
       showToast(errMsg(e), 'err');
     } finally {
@@ -104,7 +123,8 @@ export function App() {
       await refresh();
       const label = overview.find((o) => o.tracked.id === id)?.tracked.target.relativePath ?? id;
       const counts = countResults(rs);
-      showToast(`「${label}」：${summarizeCounts(counts)}`, (counts['error'] ?? 0) > 0 ? 'err' : 'ok');
+      const toast = runToast(`「${label}」`, counts, rs);
+      showToast(toast.msg, toast.cls);
     } catch (e) {
       showToast(errMsg(e), 'err');
     } finally {

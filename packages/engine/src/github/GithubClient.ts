@@ -73,13 +73,13 @@ export class GithubClient {
     this.ua = opts.userAgent ?? 'obsync';
   }
 
-  private headers(accept = 'application/vnd.github+json'): Record<string, string> {
+  private headers(accept = 'application/vnd.github+json', auth = true): Record<string, string> {
     const h: Record<string, string> = {
       Accept: accept,
       'User-Agent': this.ua,
       'X-GitHub-Api-Version': '2022-11-28',
     };
-    if (this.token) h.Authorization = `Bearer ${this.token}`;
+    if (auth && this.token) h.Authorization = `Bearer ${this.token}`;
     return h;
   }
 
@@ -94,6 +94,24 @@ export class GithubClient {
     return `${this.apiBase}/repos/${enc(owner)}/${enc(repo)}/contents/${segs}${q}`;
   }
 
+  private logUnauthenticatedRetry(owner: string, repo: string): void {
+    this.logger.warn(`GitHub token was rejected while reading ${owner}/${repo}; retrying without credentials`);
+  }
+
+  private async fetchRead(
+    owner: string,
+    repo: string,
+    url: string,
+    accept = 'application/vnd.github+json',
+  ): Promise<HttpResponse> {
+    const res = await this.fetch(url, { headers: this.headers(accept) });
+    if (res.status === 401 && this.token) {
+      this.logUnauthenticatedRetry(owner, repo);
+      return this.fetch(url, { headers: this.headers(accept, false) });
+    }
+    return res;
+  }
+
   /** File metadata + (for <=1MB) base64 content. null if the path 404s. */
   async getContentMeta(
     owner: string,
@@ -102,7 +120,7 @@ export class GithubClient {
     ref?: string,
   ): Promise<GithubContentMeta | null> {
     const url = this.contentsUrl(owner, repo, p, ref);
-    const res = await this.fetch(url, { headers: this.headers() });
+    const res = await this.fetchRead(owner, repo, url);
     if (res.status === 404) return null;
     if (!res.ok) throw await this.toError(res, url);
     const json = (await res.json()) as Record<string, unknown>;
@@ -121,7 +139,7 @@ export class GithubClient {
   /** Raw file bytes as text via the raw media type — works for files >1MB (up to 100MB). */
   async getRaw(owner: string, repo: string, p: string, ref?: string): Promise<string> {
     const url = this.contentsUrl(owner, repo, p, ref);
-    const res = await this.fetch(url, { headers: this.headers('application/vnd.github.raw') });
+    const res = await this.fetchRead(owner, repo, url, 'application/vnd.github.raw');
     if (!res.ok) throw await this.toError(res, url);
     return res.text();
   }
@@ -140,7 +158,7 @@ export class GithubClient {
     if (ref) params.set('sha', ref);
     params.set('per_page', String(perPage));
     const url = `${this.apiBase}/repos/${enc(owner)}/${enc(repo)}/commits?${params.toString()}`;
-    const res = await this.fetch(url, { headers: this.headers() });
+    const res = await this.fetchRead(owner, repo, url);
     if (!res.ok) throw await this.toError(res, url);
     const arr = (await res.json()) as Array<Record<string, any>>;
     return (arr ?? []).map((c) => ({
@@ -184,7 +202,7 @@ export class GithubClient {
   async getRepoInfo(owner: string, repo: string): Promise<{ defaultBranch: string } | null> {
     const enc = (s: string) => encodeURIComponent(s);
     const url = `${this.apiBase}/repos/${enc(owner)}/${enc(repo)}`;
-    const res = await this.fetch(url, { headers: this.headers() });
+    const res = await this.fetchRead(owner, repo, url);
     if (res.status === 404) return null;
     if (!res.ok) throw await this.toError(res, url);
     const j = (await res.json()) as Record<string, unknown>;
@@ -195,7 +213,7 @@ export class GithubClient {
   async listBranches(owner: string, repo: string, perPage = 100): Promise<string[]> {
     const enc = (s: string) => encodeURIComponent(s);
     const url = `${this.apiBase}/repos/${enc(owner)}/${enc(repo)}/branches?per_page=${perPage}`;
-    const res = await this.fetch(url, { headers: this.headers() });
+    const res = await this.fetchRead(owner, repo, url);
     if (!res.ok) throw await this.toError(res, url);
     const arr = (await res.json()) as Array<Record<string, unknown>>;
     return (arr ?? []).map((b) => String(b.name));
@@ -209,7 +227,7 @@ export class GithubClient {
   ): Promise<{ entries: TreeEntry[]; truncated: boolean }> {
     const enc = (s: string) => encodeURIComponent(s);
     const url = `${this.apiBase}/repos/${enc(owner)}/${enc(repo)}/git/trees/${enc(ref)}?recursive=1`;
-    const res = await this.fetch(url, { headers: this.headers() });
+    const res = await this.fetchRead(owner, repo, url);
     if (!res.ok) throw await this.toError(res, url);
     const j = (await res.json()) as { tree?: Array<Record<string, unknown>>; truncated?: boolean };
     const entries: TreeEntry[] = (j.tree ?? []).map((t) => ({

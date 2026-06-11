@@ -185,3 +185,105 @@ const names = await this.fs.list(dirAbs);
 const stat = await this.fs.stat(childAbs);
 if (stat?.isDirectory) ...
 ```
+
+## Scenario: Rejected token on public GitHub reads
+
+### 1. Scope / Trigger
+
+Trigger: GitHub credential handling affects existing desktop/CLI users after token
+rotation, safeStorage failures, or migration. Read-only public sources must keep
+syncing when a stored token is rejected, but writes must never silently downgrade.
+
+### 2. Signatures
+
+```ts
+class GithubClient {
+  private headers(accept?: string, auth?: boolean): Record<string, string>;
+  private fetchRead(owner: string, repo: string, url: string, accept?: string): Promise<HttpResponse>;
+
+  getContentMeta(owner: string, repo: string, path: string, ref?: string): Promise<GithubContentMeta | null>;
+  getRaw(owner: string, repo: string, path: string, ref?: string): Promise<string>;
+  listCommits(owner: string, repo: string, path: string, ref?: string, perPage?: number): Promise<GithubCommit[]>;
+  getRepoInfo(owner: string, repo: string): Promise<{ defaultBranch: string } | null>;
+  listBranches(owner: string, repo: string, perPage?: number): Promise<string[]>;
+  listTree(owner: string, repo: string, ref: string): Promise<{ entries: TreeEntry[]; truncated: boolean }>;
+  putContent(owner: string, repo: string, path: string, args: PutArgs): Promise<PutResult>;
+}
+```
+
+### 3. Contracts
+
+- `fetchRead(...)` is for GitHub **read-only** REST calls only.
+- If a read-only call returns `401` while a token was supplied, retry the same URL
+  once with `auth=false` (no `Authorization` header). This lets public repositories
+  continue to sync when the persisted token is stale or rejected.
+- If the unauthenticated retry fails, surface the retry's real GitHub error.
+- `putContent(...)` and other write/push operations must use authenticated
+  `fetch(...)` directly and must not call `fetchRead(...)`.
+- Do not log token values. A retry warning may include `owner/repo` only.
+
+### 4. Validation & Error Matrix
+
+| Condition | Expected behavior |
+|-----------|-------------------|
+| Public read, valid token | Single authenticated request succeeds |
+| Public read, stale/rejected token | Authenticated request gets `401`; unauthenticated retry succeeds |
+| Private read, stale/rejected token | Authenticated request gets `401`; unauthenticated retry also fails and returns GitHub error |
+| Missing public file | `404` returns `null` where the method contract allows it |
+| Push/write with stale token | No unauthenticated retry; return GitHub auth error |
+
+### 5. Good/Base/Bad Cases
+
+Good — centralize read fallback:
+
+```ts
+const res = await this.fetchRead(owner, repo, url, 'application/vnd.github.raw');
+```
+
+Base — write path remains authenticated-only:
+
+```ts
+const res = await this.fetch(url, {
+  method: 'PUT',
+  headers: { ...this.headers(), 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+```
+
+Bad — fallback on writes:
+
+```ts
+// Wrong: could make a write look like a read and hide credential failure.
+const res = await this.fetchRead(owner, repo, putUrl);
+```
+
+### 6. Tests Required
+
+- `GitReader` normal content test with a token that receives `401`, asserting the
+  public read succeeds after unauthenticated retry.
+- `GitReader` raw media / big-file path with a token that receives `401`, asserting
+  raw fallback also succeeds.
+- Existing `GitWriter` push test still uses authenticated `putContent` and does not
+  exercise unauthenticated fallback.
+- Full `npm test` after changes; this should cover provider routing and sync flows.
+
+### 7. Wrong vs Correct
+
+#### Wrong
+
+```ts
+const res = await this.fetch(url, { headers: this.headers() });
+if (!res.ok) throw await this.toError(res, url);
+```
+
+A rejected stale token makes public content unreadable.
+
+#### Correct
+
+```ts
+const res = await this.fetchRead(owner, repo, url);
+if (!res.ok) throw await this.toError(res, url);
+```
+
+The shared read helper retries public reads without credentials while preserving
+normal error reporting and authenticated-only writes.

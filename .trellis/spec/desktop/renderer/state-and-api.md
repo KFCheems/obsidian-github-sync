@@ -62,10 +62,32 @@ useEffect(() => {
 
 - Wrap mutating handlers with `setBusy(true)` / `finally setBusy(false)`; gate
   buttons on `busy`.
-- Surface errors with `showToast(errMsg(e), 'err')` — `errMsg` and the
-  auto-dismissing `toast` are the standard feedback path. Don't let a rejected
-  `api` call go unhandled.
+- Surface rejected API calls with `showToast(errMsg(e), 'err')` — `errMsg` and
+  the auto-dismissing `toast` are the standard feedback path. Don't let a
+  rejected `api` call go unhandled.
+- For fulfilled sync calls (`syncAll`, `syncEntry`) whose result payload contains
+  `result: 'error'`, surface a concise concrete first error from
+  `SyncFileResult.error`, `summary.error`, or `pushBack.error`. Do not show only
+  aggregate counts like `错误 1` when a real error string exists.
 - Destructive actions confirm first (`window.confirm`, see `remove`).
+
+## Sync result errors
+
+`syncAll` and `syncEntry` can fulfill successfully while individual files failed.
+Those failures live in the returned `SyncFileResult[]`, not in the rejected
+promise path:
+
+```ts
+function firstError(rs: SyncFileResult[]): string | null {
+  const failed = rs.find((r) => r.error || r.summary?.error || r.pushBack?.error);
+  return failed?.error ?? failed?.summary?.error ?? failed?.pushBack?.error ?? null;
+}
+```
+
+Use this pattern before formatting aggregate result counts, so users see a useful
+message such as `GitHub 401: Bad credentials` instead of only `错误 1`. Keep the
+message concise in toast UI (truncate long strings rather than adding explanatory
+subtitles).
 
 ## Anti-patterns
 
@@ -74,5 +96,7 @@ useEffect(() => {
 - Calling `window.obsync` / `ipcRenderer` directly instead of `api`.
 - Mutating without a following `refresh()` (stale UI).
 - Forgetting the `busy` guard or the toast on a failed async call.
+- Showing only aggregate sync error counts when `SyncFileResult` contains a real
+  error string.
 - Subscribing to an event without returning its unsubscribe (leak).
 </content>
