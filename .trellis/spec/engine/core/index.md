@@ -1,9 +1,9 @@
 # `@obsync/engine` — Core Library Guidelines
 
 `packages/engine` is the heart of the project: a **dependency-free,
-host-agnostic TypeScript library** that implements the whole GitHub→Obsidian
-sync logic. Both hosts (`@obsync/cli` and `@obsync/desktop`) consume it through
-its public API (`packages/engine/src/index.ts`).
+host-agnostic TypeScript library** that implements ObSync's multi-source
+Markdown-to-vault sync logic. Both hosts (`@obsync/cli` and `@obsync/desktop`)
+consume it through its public API (`packages/engine/src/index.ts`).
 
 ## The one rule that shapes everything
 

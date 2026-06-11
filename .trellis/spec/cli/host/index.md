@@ -22,8 +22,9 @@ the engine instead — add it there and consume it.
 
 This host shares its data directory with the desktop app on purpose:
 `defaultDataDir()` reproduces Electron's `app.getPath('userData')` for app name
-`"obsidian-github-sync"`, so the GUI and CLI read the same
-settings/watch-config/manifest/snapshots.
+`"obsync"`, so the GUI and CLI read the same settings/watch-config/manifest/snapshots.
+When using the default path, the CLI also migrates legacy `obsidian-github-sync`
+data into `obsync` using the same old-data-wins conflict policy as the desktop host.
 
 ## Topics
 
