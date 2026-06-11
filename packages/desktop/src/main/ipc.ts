@@ -85,7 +85,7 @@ export function registerIpc(ctx: IpcContext): void {
       try {
         const secrets = new SafeStorageSecret(() => getConfigStore().loadSettings());
         const token = await secrets.getGithubToken();
-        const headers: Record<string, string> = { 'User-Agent': 'obsidian-github-sync' };
+        const headers: Record<string, string> = { 'User-Agent': 'obsync' };
         if (token) headers.Authorization = `Bearer ${token}`;
         const res = await fetch('https://api.github.com/user', { headers });
         if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };

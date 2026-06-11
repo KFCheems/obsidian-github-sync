@@ -1,8 +1,8 @@
 {
-  "name": "obsidian-github-sync",
+  "name": "obsync",
   "private": true,
   "version": "0.6.0",
-  "description": "Keep Markdown files in a local Obsidian vault in sync with upstream GitHub sources — with diff/versioning, three merge strategies, optional LLM summaries, push-back to a private repo, and scheduling. Windows desktop (Electron).",
+  "description": "Keep Markdown files in a local Obsidian vault in sync with GitHub repositories, raw file URLs, and local files/folders — with diff/versioning, merge strategies, optional LLM summaries, GitHub push-back, and scheduling. Windows desktop (Electron).",
   "type": "module",
   "workspaces": [
     "packages/*"

@@ -70,7 +70,7 @@ export class GithubClient {
     this.token = opts.token ?? null;
     this.apiBase = (opts.apiBase ?? DEFAULT_API).replace(/\/$/, '');
     this.logger = opts.logger ?? nullLogger;
-    this.ua = opts.userAgent ?? 'obsidian-github-sync';
+    this.ua = opts.userAgent ?? 'obsync';
   }
 
   private headers(accept = 'application/vnd.github+json'): Record<string, string> {

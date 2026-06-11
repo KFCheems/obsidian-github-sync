@@ -1,7 +1,7 @@
 {
   "name": "@obsync/engine",
   "version": "0.1.0",
-  "description": "Platform-agnostic sync engine: GitHub read, 3-way merge, versioning, summaries, push-back. Zero Electron dependency.",
+  "description": "Platform-agnostic ObSync engine: multi-source reads, 3-way merge, versioning, summaries, GitHub push-back. Zero Electron dependency.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

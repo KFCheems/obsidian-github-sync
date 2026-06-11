@@ -31,7 +31,7 @@ function parseArgs(argv: string[]): Args {
   return args;
 }
 
-const HELP = `obsync-sync — headless GitHub→Obsidian sync runner
+const HELP = `obsync-sync — headless ObSync runner
 
 Usage:
   obsync-sync --once [--data-dir <dir>] [--file <id>]
@@ -40,7 +40,7 @@ Options:
   --once             Run one sync pass and exit (default behavior).
   --file <id>        Sync only the tracked file with this id.
   --data-dir <dir>   State directory (settings/watch-config/manifest/snapshots).
-                     Defaults to the GUI's data dir, or $OBSYNC_DATA_DIR.
+                     Defaults to ObSync's GUI data dir, or $OBSYNC_DATA_DIR.
   -h, --help         Show this help.
 
 Secrets (env):

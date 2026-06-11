@@ -135,9 +135,7 @@ export function App() {
   return (
     <div className="app">
       <div className="topbar">
-        <div className="brand">
-          Obsidian × GitHub Sync <small>把 GitHub 的更新定时同步到你的 vault</small>
-        </div>
+        <div className="brand">ObSync</div>
         <div className="tabs">
           <div className={`tab ${tab === 'files' ? 'active' : ''}`} onClick={() => setTab('files')}>
             追踪文件

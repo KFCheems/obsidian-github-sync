@@ -6,7 +6,7 @@ import { getEngine, getConfigStore } from './engineHost';
 import { IntervalScheduler } from './scheduler/IntervalScheduler';
 import { logger, initLogFile } from './logger';
 
-app.setName('obsidian-github-sync');
+app.setName('obsync');
 app.setAppUserModelId('com.obsync.desktop'); // required for Windows notifications
 
 let mainWindow: BrowserWindow | null = null;
@@ -61,7 +61,7 @@ function notifyChanges(r: SyncRunResult): void {
   if (changed) parts.push(`${changed} 个文件已更新`);
   if (conflicts) parts.push(`${conflicts} 个冲突待解决`);
   try {
-    new Notification({ title: 'Obsidian × GitHub Sync', body: parts.join('，') }).show();
+    new Notification({ title: 'ObSync', body: parts.join('，') }).show();
   } catch (e) {
     logger.warn('notification failed', e);
   }
@@ -95,7 +95,7 @@ function createWindow(hidden = false): void {
     height: 800,
     minWidth: 920,
     minHeight: 600,
-    title: 'Obsidian × GitHub Sync',
+    title: 'ObSync',
     autoHideMenuBar: true,
     show: !hidden, // login-launched (hidden) → stay in tray, no window
     backgroundColor: '#1e1e2e',
@@ -128,7 +128,7 @@ function createWindow(hidden = false): void {
 function setupTray(): void {
   try {
     tray = new Tray(trayImage());
-    tray.setToolTip('Obsidian × GitHub Sync');
+    tray.setToolTip('ObSync');
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: '打开主界面', click: () => showWindow() },
