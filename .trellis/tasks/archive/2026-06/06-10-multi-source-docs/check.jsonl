@@ -1,0 +1,6 @@
+{"file":".trellis/spec/cli/host/index.md","reason":"Check CLI changes preserve host-only responsibilities and shared data-dir behavior."}
+{"file":".trellis/spec/desktop/main/index.md","reason":"Check Electron main process rename, migration, tray, notifications, and scheduling behavior."}
+{"file":".trellis/spec/desktop/main/scheduling.md","reason":"Check scheduled task rename/cleanup does not break Windows task flow."}
+{"file":".trellis/spec/desktop/renderer/index.md","reason":"Check UI copy follows renderer conventions and avoids unnecessary helper subtitles."}
+{"file":".trellis/spec/engine/core/schema-and-persistence.md","reason":"Check settings default/migration changes are safe for persisted JSON."}
+{"file":".trellis/spec/engine/core/quality.md","reason":"Check TypeScript quality, naming, error handling, and exhaustiveness conventions."}

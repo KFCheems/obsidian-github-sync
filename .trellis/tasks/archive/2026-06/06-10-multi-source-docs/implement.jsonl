@@ -1,0 +1,8 @@
+{"file":".trellis/spec/cli/host/index.md","reason":"CLI rename and default data-dir behavior must follow the thin host boundary."}
+{"file":".trellis/spec/cli/host/adapters-and-runner.md","reason":"Default data-dir migration and CLI help changes live in the CLI adapter/runner layer."}
+{"file":".trellis/spec/desktop/main/index.md","reason":"Desktop rename, startup migration, data-dir, tray, notification, and schedule behavior live in the Electron main process."}
+{"file":".trellis/spec/desktop/main/engine-host-and-secrets.md","reason":"Data-dir and ConfigStore initialization must stay aligned with desktop engine host patterns."}
+{"file":".trellis/spec/desktop/main/scheduling.md","reason":"Scheduled task rename and cleanup must follow existing resident/schtasks conventions."}
+{"file":".trellis/spec/desktop/renderer/index.md","reason":"Renderer shell copy changes must follow existing React UI conventions."}
+{"file":".trellis/spec/desktop/renderer/components-and-views.md","reason":"UI copy changes must stay concise and avoid explanatory subtitles."}
+{"file":".trellis/spec/engine/core/schema-and-persistence.md","reason":"Settings default changes and migrated scheduled task values touch persisted schema behavior."}
