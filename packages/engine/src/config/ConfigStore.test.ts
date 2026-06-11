@@ -24,6 +24,20 @@ describe('ConfigStore', () => {
     expect(again.llm.enabled).toBe(true);
   });
 
+  it('normalizes the legacy scheduled task default', async () => {
+    const fs = new MemFs();
+    await fs.writeFileAtomic(
+      '/data/settings.json',
+      JSON.stringify({ schedule: { schtasksName: 'ObsidianGithubSync' } }),
+    );
+    const cs = new ConfigStore(fs, '/data');
+    const s = await cs.loadSettings();
+    expect(s.schedule.schtasksName).toBe('ObSync');
+    await cs.saveSettings(s);
+    const raw = JSON.parse(await fs.readFile('/data/settings.json')) as { schedule: { schtasksName: string } };
+    expect(raw.schedule.schtasksName).toBe('ObSync');
+  });
+
   it('throws a clear error on corrupt JSON', async () => {
     const fs = new MemFs();
     await fs.writeFileAtomic('/data/settings.json', '{ not json');

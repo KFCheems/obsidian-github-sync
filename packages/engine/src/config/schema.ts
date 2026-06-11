@@ -19,6 +19,9 @@ export type KeepBothMode = z.infer<typeof KeepBothModeSchema>;
 export const SummaryPlacementSchema = z.enum(['callout', 'frontmatter', 'sibling']);
 export type SummaryPlacement = z.infer<typeof SummaryPlacementSchema>;
 
+export const DEFAULT_SCHTASKS_NAME = 'ObSync';
+export const LEGACY_DEFAULT_SCHTASKS_NAME = 'ObsidianGithubSync';
+
 // ---------------------------------------------------------------------------
 // watch-config.json — the list of tracked files
 // ---------------------------------------------------------------------------
@@ -151,7 +154,7 @@ export const SettingsSchema = z.object({
       /** Launch the app at OS login (host-managed login item; intent mirrored here). */
       openAtLogin: z.boolean().default(false),
       schtasksRegistered: z.boolean().default(false),
-      schtasksName: z.string().default('ObsidianGithubSync'),
+      schtasksName: z.string().default(DEFAULT_SCHTASKS_NAME),
       schtasksFrequency: z.enum(['MINUTE', 'HOURLY', 'DAILY', 'ONLOGON']).default('DAILY'),
       schtasksModifier: z.number().int().positive().default(1),
       schtasksTime: z.string().default('08:00'),

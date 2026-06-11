@@ -8,6 +8,7 @@ import {
   nodeFetch,
   consoleLogger,
   defaultDataDir,
+  migrateLegacyDataDir,
 } from './nodeAdapters.js';
 
 interface Args {
@@ -64,6 +65,7 @@ async function main(): Promise<void> {
     return;
   }
   const dataDir = args.dataDir ?? process.env.OBSYNC_DATA_DIR ?? defaultDataDir();
+  if (!args.dataDir && !process.env.OBSYNC_DATA_DIR) await migrateLegacyDataDir(dataDir, consoleLogger);
   const engine = createEngine({
     fs: new NodeFilesystem(),
     clock: systemClock,

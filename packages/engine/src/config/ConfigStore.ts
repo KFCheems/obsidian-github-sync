@@ -4,6 +4,8 @@ import {
   SettingsSchema,
   WatchConfigSchema,
   ManifestSchema,
+  DEFAULT_SCHTASKS_NAME,
+  LEGACY_DEFAULT_SCHTASKS_NAME,
   type Settings,
   type WatchConfig,
   type Manifest,
@@ -35,12 +37,19 @@ export class ConfigStore {
     }
   }
 
+  private normalizeSettings(s: Settings): Settings {
+    if (s.schedule.schtasksName === LEGACY_DEFAULT_SCHTASKS_NAME) {
+      s.schedule.schtasksName = DEFAULT_SCHTASKS_NAME;
+    }
+    return s;
+  }
+
   async loadSettings(): Promise<Settings> {
-    return SettingsSchema.parse((await this.loadRaw('settings.json')) ?? {});
+    return this.normalizeSettings(SettingsSchema.parse((await this.loadRaw('settings.json')) ?? {}));
   }
 
   async saveSettings(s: Settings): Promise<void> {
-    const valid = SettingsSchema.parse(s);
+    const valid = this.normalizeSettings(SettingsSchema.parse(s));
     await this.fs.writeFileAtomic(this.file('settings.json'), JSON.stringify(valid, null, 2));
   }
 

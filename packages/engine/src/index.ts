@@ -35,6 +35,8 @@ export {
   SourceKindSchema,
   SourceProviderSchema,
   emptyFileManifest,
+  DEFAULT_SCHTASKS_NAME,
+  LEGACY_DEFAULT_SCHTASKS_NAME,
   MERGE_MODES,
   type Settings,
   type WatchConfig,

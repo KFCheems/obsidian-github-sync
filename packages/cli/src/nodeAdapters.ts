@@ -4,6 +4,10 @@ import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import type { Filesystem, FileStat, SecretProvider, FetchLike, Logger } from '@obsync/engine';
 
+const APP_SLUG = 'obsync';
+const LEGACY_APP_SLUG = 'obsidian-github-sync';
+const BACKUP_SUFFIX = '.pre-obsync-migration';
+
 /** Real-filesystem implementation of the engine's Filesystem port. */
 export class NodeFilesystem implements Filesystem {
   async readFile(p: string): Promise<string> {
@@ -74,12 +78,7 @@ export const consoleLogger: Logger = {
   error: (m, meta) => console.error(`[error] ${m}`, meta ?? ''),
 };
 
-/**
- * Default data dir, matching Electron's `app.getPath('userData')` for app name
- * "obsidian-github-sync" so the GUI and the CLI share the same state.
- */
-export function defaultDataDir(): string {
-  const appName = 'obsidian-github-sync';
+function appDataDir(appName: string): string {
   if (process.platform === 'win32') {
     const appData = process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming');
     return path.join(appData, appName);
@@ -89,4 +88,76 @@ export function defaultDataDir(): string {
   }
   const xdg = process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), '.config');
   return path.join(xdg, appName);
+}
+
+async function statOrNull(p: string): Promise<import('node:fs').Stats | null> {
+  try {
+    return await fsp.stat(p);
+  } catch {
+    return null;
+  }
+}
+
+async function sameFile(a: string, b: string): Promise<boolean> {
+  const [aa, bb] = await Promise.all([fsp.readFile(a), fsp.readFile(b)]);
+  return aa.equals(bb);
+}
+
+async function nextBackupPath(p: string): Promise<string> {
+  for (let i = 0; ; i++) {
+    const candidate = i === 0 ? `${p}${BACKUP_SUFFIX}` : `${p}${BACKUP_SUFFIX}.${i}`;
+    if (!(await statOrNull(candidate))) return candidate;
+  }
+}
+
+async function backupExisting(p: string, logger: Logger): Promise<void> {
+  const backup = await nextBackupPath(p);
+  await fsp.mkdir(path.dirname(backup), { recursive: true });
+  await fsp.rename(p, backup);
+  logger.warn(`backed up pre-migration ObSync data: ${p} -> ${backup}`);
+}
+
+async function mergePath(oldPath: string, newPath: string, logger: Logger): Promise<void> {
+  const oldStat = await fsp.stat(oldPath);
+  const newStat = await statOrNull(newPath);
+
+  if (oldStat.isDirectory()) {
+    if (newStat && !newStat.isDirectory()) await backupExisting(newPath, logger);
+    await fsp.mkdir(newPath, { recursive: true });
+    for (const name of await fsp.readdir(oldPath)) {
+      await mergePath(path.join(oldPath, name), path.join(newPath, name), logger);
+    }
+    return;
+  }
+
+  if (!oldStat.isFile()) {
+    throw new Error(`unsupported legacy data entry: ${oldPath}`);
+  }
+
+  if (newStat) {
+    if (newStat.isFile() && (await sameFile(oldPath, newPath))) return;
+    await backupExisting(newPath, logger);
+  }
+  await fsp.mkdir(path.dirname(newPath), { recursive: true });
+  await fsp.copyFile(oldPath, newPath);
+}
+
+/** Default data dir, matching Electron's `app.getPath('userData')` for app name `obsync`. */
+export function defaultDataDir(): string {
+  return appDataDir(APP_SLUG);
+}
+
+export function legacyDataDir(): string {
+  return appDataDir(LEGACY_APP_SLUG);
+}
+
+export async function migrateLegacyDataDir(dataDir: string, logger: Logger): Promise<void> {
+  const oldDir = legacyDataDir();
+  if (path.resolve(oldDir) === path.resolve(dataDir)) return;
+  if (!(await statOrNull(oldDir))) return;
+
+  logger.info(`migrating legacy data dir: ${oldDir} -> ${dataDir}`);
+  await mergePath(oldDir, dataDir, logger);
+  await fsp.rm(oldDir, { recursive: true, force: true });
+  logger.info('legacy data dir migration complete');
 }

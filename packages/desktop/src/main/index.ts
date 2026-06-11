@@ -4,9 +4,11 @@ import type { SyncRunResult } from '@obsync/engine';
 import { registerIpc } from './ipc';
 import { getEngine, getConfigStore } from './engineHost';
 import { IntervalScheduler } from './scheduler/IntervalScheduler';
+import { querySchtask, unregisterSchtask } from './scheduler/SchtasksRegistrar';
 import { logger, initLogFile } from './logger';
+import { APP_SLUG, LEGACY_DEFAULT_SCHTASKS_NAME, migrateLegacyUserData } from './migration';
 
-app.setName('obsync');
+app.setName(APP_SLUG);
 app.setAppUserModelId('com.obsync.desktop'); // required for Windows notifications
 
 let mainWindow: BrowserWindow | null = null;
@@ -75,6 +77,18 @@ async function runSyncNow(): Promise<void> {
     logger.info(`sync finished: ${JSON.stringify(r.counts)}`);
   } catch (e) {
     logger.error('sync failed', e);
+  }
+}
+
+async function cleanupLegacyScheduledTask(): Promise<void> {
+  if (process.platform !== 'win32') return;
+  try {
+    if (await querySchtask(LEGACY_DEFAULT_SCHTASKS_NAME)) {
+      await unregisterSchtask(LEGACY_DEFAULT_SCHTASKS_NAME);
+      logger.info(`removed legacy scheduled task: ${LEGACY_DEFAULT_SCHTASKS_NAME}`);
+    }
+  } catch (e) {
+    logger.warn('legacy scheduled task cleanup failed', e);
   }
 }
 
@@ -157,6 +171,14 @@ if (!gotLock && !isSyncOnce) {
   app.on('second-instance', () => showWindow());
 
   app.whenReady().then(async () => {
+    try {
+      await migrateLegacyUserData(logger);
+      const settings = await getConfigStore().loadSettings();
+      await getConfigStore().saveSettings(settings);
+      await cleanupLegacyScheduledTask();
+    } catch (e) {
+      logger.error('startup migration failed', e);
+    }
     initLogFile();
 
     // Headless scheduled run: sync once, then exit. No window, no tray.

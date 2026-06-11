@@ -5,6 +5,7 @@ import { getEngine, getConfigStore, getDataDir } from './engineHost';
 import { SafeStorageSecret, encryptSecret, encryptionAvailable } from './adapters/SafeStorageSecret';
 import { registerSchtask, unregisterSchtask, querySchtask } from './scheduler/SchtasksRegistrar';
 import { openAtLoginSupported, getOpenAtLogin, setOpenAtLogin as applyOpenAtLogin } from './autostart';
+import { LEGACY_DEFAULT_SCHTASKS_NAME } from './migration';
 
 export interface IpcContext {
   rescheduleResident: () => void;
@@ -134,6 +135,9 @@ export function registerIpc(ctx: IpcContext): void {
       const cfg = getConfigStore();
       const s = await cfg.loadSettings();
       try {
+        if (s.schedule.schtasksName !== LEGACY_DEFAULT_SCHTASKS_NAME) {
+          await unregisterSchtask(LEGACY_DEFAULT_SCHTASKS_NAME).catch(() => {});
+        }
         const out = await registerSchtask({
           name: s.schedule.schtasksName,
           exePath: app.getPath('exe'),
