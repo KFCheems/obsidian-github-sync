@@ -1,6 +1,6 @@
 {
   "name": "@obsync/desktop",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Windows desktop GUI (Electron) for ObSync multi-source vault sync.",
   "main": "./out/main/index.js",
   "author": "obsync",
